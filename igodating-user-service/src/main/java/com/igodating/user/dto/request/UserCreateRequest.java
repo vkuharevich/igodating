@@ -1,7 +1,9 @@
 package com.igodating.user.dto.request;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -16,15 +18,24 @@ import java.time.LocalDateTime;
 public class UserCreateRequest {
 
     @NotBlank
+    @Size(max = 100)
     private String firstName;
     @NotBlank
+    @Size(max = 100)
     private String secondName;
+    @Size(max = 100)
     private String middleName;
     private LocalDateTime birthday;
-    @NotNull
+    @NotBlank
+    @Pattern(regexp = "\\+?\\d{7,19}")
     private String phone;
-    @NotNull
+    @NotBlank
+    @Email
     private String email;
-    @NotNull
+    /**
+     * bcrypt ignores everything past 72 bytes, so a longer password would not be checked in full.
+     */
+    @NotBlank
+    @Size(max = 72)
     private String password;
 }

@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.Set;
@@ -16,6 +17,7 @@ import java.util.Set;
 @Getter
 @Setter
 @AllArgsConstructor
+@NoArgsConstructor
 @SecurityRequestModify
 @Builder
 public class ChatCreateRequest implements SecurityRequestModifier {
@@ -24,10 +26,9 @@ public class ChatCreateRequest implements SecurityRequestModifier {
     private String title;
     @NotNull
     private ChatType type;
-    private Long entityId;
     private Long creatorId;
     @NotEmpty
-    private Set<Long> opponentIdSet;
+    private Set<@NotNull Long> opponentIdSet;
 
     @Override
     public void modifyRequest(JwtUser principal) {

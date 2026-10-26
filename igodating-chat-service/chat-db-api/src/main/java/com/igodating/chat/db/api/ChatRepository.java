@@ -17,14 +17,21 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 public interface ChatRepository {
-    Set<String> getAllowedFilesExtensions(FileOperation operationName);
 
     Long createChat(ChatCreateRequest request);
 
     boolean updateCreator(long chatId, long chatMemberId);
+
+    Optional<ChatType> getChatType(long chatId);
+
+    /**
+     * The private chat both users are still in, if they already have one.
+     */
+    Optional<Long> findPrivateChat(long userId, long opponentId);
 
     ChatDto getById(long chatId, GetChatRequest request, long messageLimit);
 
@@ -38,21 +45,25 @@ public interface ChatRepository {
 
     boolean addChatMembers(long chatId, Collection<ChatMemberCreateDto> createDtoList);
 
+    /**
+     * Ids of the users currently in the chat, without those who left it or were removed.
+     */
     Set<Long> getMembersByChatId(long chatId);
 
-    boolean leaveChat(long chatId, long profileId);
+    boolean leaveChat(long chatId, long userId);
 
-    List<ChatInfoByUserDto> getChatSummaryByUser(Long profileId);
+    /**
+     * Holds the member until the transaction ends, so one member's messages are checked and written one at a time.
+     */
+    void lockChatMember(long chatId, long userId);
 
-    Map<ChatType, Long> getAllUnreadMessageCountGroupedByChatType(Long profileId);
+    List<ChatInfoByUserDto> getChatSummaryByUser(Long userId);
 
-    boolean readMessages(long chatId, long profileId, Collection<Long> messageIds);
+    Map<ChatType, Long> getAllUnreadMessageCountGroupedByChatType(Long userId);
 
-    boolean uploadChatAvatar(long chatId, SimpleImage image);
+    boolean readMessages(long chatId, long userId, Collection<Long> messageIds);
 
-    int getCountMessageByDuration(Duration duration, long chatId, long profileReferenceId);
-
-    int getCountAttachmentsByDuration(Duration duration, long chatId, long profileReferenceId);
+    int getCountMessageByDuration(Duration duration, long chatId, long userId);
 
     Set<ChatRestrictionDto> getChatRestrictions();
 }

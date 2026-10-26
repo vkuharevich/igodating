@@ -6,11 +6,9 @@ select
     m.message,
     m.chat_id,
     m.chat_member_id as creator_id,
-    cm.profile_type as creator_profile_type,
-    cm.profile_id as creator_profile_id,
+    cm.user_id as creator_user_id,
     cm.kicked as creator_kicked,
     cm.user_name as creator_name,
-    m.attachments,
     m.created_at,
     m.updated_at
 </#if>

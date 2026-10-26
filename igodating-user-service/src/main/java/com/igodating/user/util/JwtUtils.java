@@ -1,20 +1,19 @@
 package com.igodating.user.util;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igodating.commons.security.JwtConstants;
+import com.igodating.commons.security.JwtSecurityProperties;
 import com.igodating.commons.security.models.JwtUser;
 import com.igodating.user.config.JwtKeysProperties;
 import com.igodating.user.dto.RefreshTokenDto;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.security.Key;
+import javax.crypto.SecretKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -28,17 +27,17 @@ public class JwtUtils {
     private final Duration accessLife;
     @Getter
     private final Duration refreshLife;
-    private final ObjectMapper mapper;
-    private final String secretKey;
+    private final JsonMapper mapper;
+    private final SecretKey secretKey;
     //private final JwtParser defaultJwtParser;
 
 
-    public JwtUtils(JwtKeysProperties keysProperties, ObjectMapper mapper) {
+    public JwtUtils(JwtKeysProperties keysProperties, JwtSecurityProperties securityProperties, JsonMapper mapper) {
 
         this.mapper = mapper;
         this.accessLife = keysProperties.getAccessLifetime();
         this.refreshLife = keysProperties.getRefreshLifetime();
-        this.secretKey = keysProperties.getKeys().getSecretKey();
+        this.secretKey = securityProperties.userTokenKey();
 //        this.defaultJwtParser = Jwts.parser()
 //                .verifyWith(CryptoUtils.getPublicKey(keysProperties.getKeys().getPublicKey()))
 //                .build();
@@ -77,9 +76,8 @@ public class JwtUtils {
                 .compact();
     }
 
-    private Key getSigningKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
-        return Keys.hmacShaKeyFor(keyBytes);
+    private SecretKey getSigningKey() {
+        return secretKey;
     }
 
     /**
@@ -102,9 +100,9 @@ public class JwtUtils {
      * @return данные
      */
     private Claims extractAllClaims(String token) {
-        return Jwts.parser().setSigningKey(getSigningKey()).build()
-                .parseClaimsJws(token)
-                .getBody();
+        return Jwts.parser().verifyWith(getSigningKey()).build()
+                .parseSignedClaims(token)
+                .getPayload();
     }
 
 //    public Claims parseJwt(String jwt) {

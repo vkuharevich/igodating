@@ -1,9 +1,5 @@
 package com.igodating.commons.postgre_repostiry;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igodating.commons.dto.Page;
 import com.igodating.commons.dto.PaginationRequest;
 import kr.pe.kwonnam.freemarkerdynamicqlbuilder.DynamicQuery;
@@ -19,9 +15,10 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.lang.Nullable;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -41,9 +38,9 @@ public class AbstractDbRepository {
     };
 
     protected final NamedParameterJdbcTemplate jdbcTemplate;
-    protected final ObjectMapper objectMapper;
+    protected final JsonMapper objectMapper;
 
-    protected AbstractDbRepository(NamedParameterJdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    protected AbstractDbRepository(NamedParameterJdbcTemplate jdbcTemplate, JsonMapper objectMapper) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
     }
@@ -190,38 +187,22 @@ public class AbstractDbRepository {
 
     protected String toJson(Object object) {
         if (object == null) return null;
-        try {
-            return this.objectMapper.writeValueAsString(object);
-        } catch (JsonProcessingException e) {
-            throw new UncheckedIOException(e);
-        }
+        return this.objectMapper.writeValueAsString(object);
     }
 
     protected JsonNode fromJson(String json) {
         if (json == null) return null;
-        try {
-            return this.objectMapper.readTree(json);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return this.objectMapper.readTree(json);
     }
 
     protected <T> T fromJson(String json, Class<T> target) {
         if (json == null) return null;
-        try {
-            return this.objectMapper.readValue(json, target);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return this.objectMapper.readValue(json, target);
     }
 
 
     protected <T> T fromJson(String json, TypeReference<T> target) {
         if (json == null) return null;
-        try {
-            return this.objectMapper.readValue(json, target);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return this.objectMapper.readValue(json, target);
     }
 }

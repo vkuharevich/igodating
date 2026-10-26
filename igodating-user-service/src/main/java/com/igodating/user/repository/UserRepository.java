@@ -14,9 +14,16 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
     @Query(value = """
             SELECT u
             FROM UserEntity u
-            WHERE u.email = :email and not u.blocked and u.deletedAt is null
+            WHERE lower(u.email) = lower(:email) and not u.blocked and u.deletedAt is null
             """)
     Optional<UserAuthenticationDto> findAuthenticationDto(String email);
+
+    @Query(value = """
+            SELECT count(u) > 0
+            FROM UserEntity u
+            WHERE lower(u.email) = lower(:email) and u.deletedAt is null
+            """)
+    boolean existsActiveByEmail(String email);
 
     UserEntity findById(long id);
 }

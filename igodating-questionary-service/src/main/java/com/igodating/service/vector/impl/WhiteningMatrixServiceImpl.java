@@ -43,7 +43,6 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
                 log.info("Обновление whitening не осуществимо по причине малого объема данных анкет");
                 return;
             }
-            thresholdReached = true;
         }
         List<float[]> selection = questionaryRepository.getFactorVectorsAsMatrix(PageRequest.of(0, covarianceMatrixSelectionLimit, Sort.unsorted()));
         int rows = selection.size();
@@ -55,6 +54,8 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
         EigenDecomposition_F64<DMatrixRMaj> eigen = eigenDecomposition(covariance, columns);
 
         whiteningMatrix = createWhiteningMatrix(eigen, columns);
+        // Whitening is applied only once a matrix actually exists.
+        thresholdReached = true;
     }
 
     @Override
@@ -134,7 +135,7 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
         DMatrixRMaj Xt = new DMatrixRMaj(columns, rows);
         CommonOps_DDRM.transpose(matrix, Xt);
 
-        DMatrixRMaj covariance = new DMatrixRMaj(rows, rows);
+        DMatrixRMaj covariance = new DMatrixRMaj(columns, columns);
         CommonOps_DDRM.mult(Xt, matrix, covariance);
 
         CommonOps_DDRM.scale(1.0 / rows, covariance);

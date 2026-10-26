@@ -1,8 +1,8 @@
 package com.igodating.chat.api.request;
 
-import com.igodating.boot.user.api.global.security.jwt.JwtSecurityUser;
-import com.igodating.boot.user.api.request.SecurityRequestModifier;
-import com.igodating.boot.user.api.validation.SecurityRequestModify;
+import com.igodating.commons.security.SecurityRequestModifier;
+import com.igodating.commons.security.SecurityRequestModify;
+import com.igodating.commons.security.models.JwtUser;
 import jakarta.validation.constraints.Min;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,10 +19,10 @@ import lombok.Setter;
 public class GetChatSummaryRequest implements SecurityRequestModifier {
 
     @Min(1)
-    private Long profileId;
+    private Long userId;
 
     @Override
-    public void modifyRequest(JwtSecurityUser principal) {
-        this.profileId = principal.getCurrentProfileReferenceId();
+    public void modifyRequest(JwtUser principal) {
+        this.userId = principal.getId();
     }
 }

@@ -1,5 +1,6 @@
 package com.igodating.config;
 
+import com.igodating.commons.postgre_repostiry.SchemaInitializer;
 import liquibase.integration.spring.SpringLiquibase;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
@@ -30,6 +31,7 @@ public class ApplicationConfig {
 
     @Bean
     public SpringLiquibase springLiquibase(DataSource dataSource) {
+        SchemaInitializer.createIfMissing(dataSource, schema);
         SpringLiquibase springLiquibase = new SpringLiquibase();
         springLiquibase.setChangeLog(CHANGELOG_PATH);
         springLiquibase.setDataSource(dataSource);

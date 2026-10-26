@@ -40,6 +40,9 @@ public class QuestionaryValidationServiceImpl implements QuestionaryValidationSe
         if (questionary.getStatus() != QuestionaryStatus.DRAFT) {
             throw new ValidationException("Статус для перевода может быть только DRAFT");
         }
+        if (!Objects.equals(questionary.getUserId(), UserUtils.getCurrentUserId())) {
+            throw new ValidationException("Юзер не имеет права на изменение анкеты %s".formatted(questionary.getId()));
+        }
         long totalQuestions = questionary.getType().getQuestionBlocks().stream().mapToLong(b -> b.getQuestions().size()).sum();
         if (questionary.getAnswers().size() != totalQuestions) {
             throw new ValidationException("Не все ответы были даны");

@@ -2,6 +2,7 @@ package com.igodating.commons.dto;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -24,6 +25,7 @@ public class PaginationRequest {
     private int num;
 
     @Min(1)
+    @Max(100)
     @Schema(example = "10", description = "Page size")
     @Parameter(example = "10", description = "Page size")
     private int size;

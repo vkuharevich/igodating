@@ -2,17 +2,17 @@ package com.igodating.chat.service;
 
 import com.igodating.chat.service.service.ChatService;
 import com.igodating.chat.service.service.restrictions.ChatRestrictionsService;
-import com.igodating.boot.commons.config.ExceptionDetailsConfiguration;
-import com.igodating.boot.user.api.connector.UserServiceAsyncConnector;
+import com.igodating.commons.config.ExceptionDetailsConfiguration;
+import com.igodating.user.api.connector.UserServiceConnector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.actuate.autoconfigure.security.servlet.ManagementWebSecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
-import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
-import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
-import org.springframework.boot.info.BuildProperties;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.ManagementWebSecurityAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -34,11 +34,17 @@ import java.nio.file.Paths;
 @ActiveProfiles("test")
 public class SwaggerGenerateApiTest {
 
+    private static final String ARTIFACT = "chat-service";
+
     @Autowired
     private WebApplicationContext context;
-    @Autowired
-    private BuildProperties buildProperties;
     private MockMvc mockMvc;
+    @MockitoBean
+    private ChatService chatService;
+    @MockitoBean
+    private ChatRestrictionsService chatRestrictionsService;
+    @MockitoBean
+    private UserServiceConnector userServiceConnector;
 
     @BeforeEach
     public void setUp() {
@@ -49,7 +55,7 @@ public class SwaggerGenerateApiTest {
     public void generateJson() throws Exception {
         mockMvc.perform(MockMvcRequestBuilders.get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
                 .andDo((result) -> {
-                    Path pathToFile = Paths.get("docs/swagger/" + buildProperties.getArtifact() + "-swagger.json");
+                    Path pathToFile = Paths.get("docs/swagger/" + ARTIFACT + "-swagger.json");
                     Files.createDirectories(pathToFile.getParent());
                     result.getResponse().setCharacterEncoding("UTF-8");
                     final String contentAsString = result.getResponse().getContentAsString();
@@ -59,18 +65,13 @@ public class SwaggerGenerateApiTest {
                 });
     }
 
-    @SpringBootApplication(scanBasePackages = "com.igodating.boot.chat.controller", exclude = {
+    @SpringBootApplication(scanBasePackages = "com.igodating.chat.service.controller", exclude = {
             DataSourceAutoConfiguration.class,
             UserDetailsServiceAutoConfiguration.class,
             SecurityAutoConfiguration.class,
+            ServletWebSecurityAutoConfiguration.class,
             ManagementWebSecurityAutoConfiguration.class})
     @Import({ExceptionDetailsConfiguration.class})
     public static class TestConfig {
-        @MockitoBean
-        ChatService chatService;
-        @MockitoBean
-        ChatRestrictionsService chatRestrictionsService;
-        @MockitoBean
-        UserServiceAsyncConnector userServiceAsyncConnector;
     }
 }

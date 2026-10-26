@@ -5,6 +5,7 @@ import com.igodating.dto.questionary.create.AnswersCreateUpdateDto;
 import com.igodating.dto.questionary.create.QuestionaryCreateDto;
 import com.igodating.dto.questionary.view.QuestionaryFullDto;
 import com.igodating.dto.questionary.view.QuestionaryShortDto;
+import com.igodating.exception.ValidationException;
 import com.igodating.mapper.QuestionaryMapper;
 import com.igodating.model.Answer;
 import com.igodating.model.Question;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @RequiredArgsConstructor
@@ -42,6 +44,11 @@ public class QuestionaryServiceImpl implements QuestionaryService {
     @Transactional(readOnly = true)
     public QuestionaryFullDto getById(Long id) {
         Questionary questionary = getModelById(id);
+        // A draft and its answers stay private to the author until published.
+        if (questionary.getStatus() != QuestionaryStatus.PUBLISHED
+                && !Objects.equals(questionary.getUserId(), UserUtils.getCurrentUserId())) {
+            throw new ValidationException("Юзер не имеет права на просмотр анкеты %s".formatted(id));
+        }
 
         return questionaryMapper.modelToFullDto(questionary);
     }

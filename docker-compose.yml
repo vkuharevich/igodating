@@ -1,11 +1,11 @@
-version: "3.8"
 services:
   postgres:
     container_name: postgres
     image: pgvector/pgvector:0.8.2-pg18-trixie
     volumes:
       - ./init-db:/docker-entrypoint-initdb.d
-      - ./postgres-data:/var/lib/postgresql/data
+      # PostgreSQL 18+ images keep data under /var/lib/postgresql/<major>/docker and refuse a mount at .../data.
+      - ./postgres-data:/var/lib/postgresql
     environment:
       - POSTGRES_DB=igodating
       - POSTGRES_PASSWORD=postgres
@@ -15,6 +15,11 @@ services:
       - "5432:5432"
     networks:
       - igodating-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d igodating" ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
   user-service:
     image: bellsoft/liberica-openjdk-debian:21
     container_name: user-service
@@ -27,7 +32,25 @@ services:
     networks:
       - igodating-network
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+  chat-service:
+    image: bellsoft/liberica-openjdk-debian:21
+    container_name: chat-service
+    volumes:
+      - ./chat-service.jar:/app/app.jar
+    working_dir: /app
+    command: [ "java", "-jar", "app.jar" ]
+    ports:
+      - "9003:9003"
+    networks:
+      - igodating-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      user-service:
+        condition: service_started
     restart: unless-stopped
   questionary-service:
     image: bellsoft/liberica-openjdk-debian:21
@@ -36,12 +59,15 @@ services:
       - ./igodating-questionary-service-1.0-SNAPSHOT.jar:/app/app.jar
     working_dir: /app
     command: [ "java", "-jar", "app.jar" ]
+    environment:
+      - DB_HOST=postgres
     ports:
       - "9000:9000"
     networks:
       - igodating-network
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 networks:
   igodating-network:

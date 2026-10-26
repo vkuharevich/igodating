@@ -6,10 +6,8 @@ import com.igodating.commons.security.models.JwtUser;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.IncorrectClaimException;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.security.SignatureException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +46,13 @@ public class JwtUserAuthenticationFilter extends OncePerRequestFilter {
         this.mapper = mapper;
     }
 
+    /**
+     * Limits the token check to the requests the matcher accepts; the rest pass through untouched.
+     */
+    public void setRequestMatcher(RequestMatcher requestMatcher) {
+        this.requestMatcher = requestMatcher;
+    }
+
     protected String extractAuthorizationHeader(HttpServletRequest request) {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (this.authenticationIsRequired() && StringUtils.startsWithIgnoreCase(header, "bearer ")) {
@@ -63,6 +68,7 @@ public class JwtUserAuthenticationFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
+        final boolean isAuthorized;
         try {
             try {
                 final Claims claims = Jwts.parser()
@@ -71,20 +77,21 @@ public class JwtUserAuthenticationFilter extends OncePerRequestFilter {
                         .build()
                         .parseSignedClaims(tokenValue)
                         .getPayload();
-                final boolean isAuthorized = this.authorizeUser(request, claims);
-                if (isAuthorized) {
-                    chain.doFilter(request, response);
-                } else {
-                    http403ForbiddenEntryPoint.commence(request, response, null);
-                }
-            } catch (UnsupportedJwtException | MalformedJwtException | IllegalArgumentException | IncorrectClaimException | SignatureException e) {
-                throw new BadCredentialsException(e instanceof IncorrectClaimException ? "User platform/browser was changed" : "Invalid JWT signature", e);
+                isAuthorized = this.authorizeUser(request, claims);
             } catch (ExpiredJwtException e) {
                 throw new BadCredentialsException("Expired JWT", e);
+            } catch (JwtException | IllegalArgumentException e) {
+                throw new BadCredentialsException(e instanceof IncorrectClaimException ? "User platform/browser was changed" : "Invalid JWT signature", e);
             }
         } catch (AuthenticationException e) {
             logger.error(e);
             authenticationEntryPoint.commence(request, response, e);
+            return;
+        }
+        if (isAuthorized) {
+            chain.doFilter(request, response);
+        } else {
+            http403ForbiddenEntryPoint.commence(request, response, null);
         }
     }
 

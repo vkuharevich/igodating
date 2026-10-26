@@ -1,8 +1,10 @@
 package com.igodating.commons.security;
 
+import com.igodating.commons.security.models.JwtUser;
 import com.igodating.commons.security.models.JwtUserWrapper;
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
@@ -12,8 +14,14 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.crypto.SecretKey;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 
 public class BackendHeaderThreadLocalServletExchangeFilterFunction implements ExchangeFilterFunction {
+
+    // A backend token only has to survive a single call, so a leaked one is soon useless.
+    private static final Duration TOKEN_LIFETIME = Duration.ofMinutes(1);
 
     private final JsonMapper jsonMapper;
     private final String appName;
@@ -29,25 +37,27 @@ public class BackendHeaderThreadLocalServletExchangeFilterFunction implements Ex
     public Mono<ClientResponse> filter(ClientRequest clientRequest, ExchangeFunction nextFilter) {
 
         return Mono.deferContextual(contextView -> {
-            final JwtUserWrapper user;
-            if (SecurityContextHolder.getContext().getAuthentication() != null
-                && SecurityContextHolder.getContext().getAuthentication().getPrincipal() instanceof JwtUserWrapper userWrapper) {
-                user = userWrapper.getJwtUser();
+            final JwtUserWrapper userWrapper;
+            final Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getPrincipal() instanceof JwtUserWrapper principal) {
+                userWrapper = principal;
             } else {
-                user = contextView.getOrDefault(JwtUserWrapper.class, null);
+                userWrapper = contextView.getOrDefault(JwtUserWrapper.class, null);
             }
+            final JwtUser user = userWrapper != null ? userWrapper.getJwtUser() : null;
+            final Instant now = Instant.now();
+            final JwtBuilder jwtBuilder = Jwts.builder()
+                    .issuer(appName)
+                    .issuedAt(Date.from(now))
+                    .expiration(Date.from(now.plus(TOKEN_LIFETIME)))
+                    .claim(JwtConstants.AUTHORITIES, JwtConstants.BACKEND_AUTHORITY);
             if (user != null) {
-                JwtBuilder jwtBuilder;
-                jwtBuilder = Jwts.builder()
-                        .issuer(appName)
-                        .claim(JwtConstants.AUTHORITIES, JwtConstants.BACKEND_AUTHORITY)
-                        .claim(JwtConstants.USER, jsonMapper.writeValueAsString(user.getJwtUser()));
-                String token = "Bearer " + jwtBuilder.signWith(secretKey).compact();
-                return nextFilter.exchange(ClientRequest.from(clientRequest)
-                        .headers(httpHeaders -> httpHeaders.set(JwtConstants.HEADER_BACKEND_AUTHORIZATION, token))
-                        .build());
+                jwtBuilder.claim(JwtConstants.USER, jsonMapper.writeValueAsString(user));
             }
-            return nextFilter.exchange(clientRequest);
+            final String token = "Bearer " + jwtBuilder.signWith(secretKey).compact();
+            return nextFilter.exchange(ClientRequest.from(clientRequest)
+                    .headers(httpHeaders -> httpHeaders.set(JwtConstants.HEADER_BACKEND_AUTHORIZATION, token))
+                    .build());
         });
     }
 }

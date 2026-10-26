@@ -1,8 +1,8 @@
 package com.igodating.chat.service.config.interceptor;
 
-import com.igodating.boot.user.api.auth.JwtAuthenticationToken;
-import com.igodating.boot.user.api.global.security.jwt.JwtSecurityUser;
-import com.igodating.boot.user.api.global.security.jwt.JwtUserWrapper;
+import com.igodating.commons.security.models.JwtAuthenticationToken;
+import com.igodating.commons.security.models.JwtUser;
+import com.igodating.commons.security.models.JwtUserWrapper;
 import jakarta.servlet.ServletContext;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.security.core.Authentication;
@@ -17,8 +17,7 @@ import java.security.Principal;
 import java.util.Map;
 
 /**
- * This handshake handler need to set security pricipal to WS session
- * when request outgoing from different backend server (for example "front-backend" services)
+ * Gives the websocket session the user on whose behalf another service opened it.
  */
 public class CustomHandshakeHandler extends AbstractHandshakeHandler implements ServletContextAware {
 
@@ -35,9 +34,9 @@ public class CustomHandshakeHandler extends AbstractHandshakeHandler implements 
     }
 
     /**
-     * Override to replace {@code JwtBackendUser} on {@code JwtSecurityUser}.
+     * Override to replace {@code JwtBackendUser} on {@code JwtUser}.
      * When sending "handshake" query from other backend service {@code JwtBackendAuthenticationFilter} executed (because handshake is http query)
-     * and put on context {@code JwtBackendUser}. For convenience it was replaced with {@code JwtSecurityUser}.
+     * and put on context {@code JwtBackendUser}. For convenience it was replaced with {@code JwtUser}.
      * Thanks to this all requests will be modified using the annotation {@code @SecurityRequestModifier}
      */
     @Override
@@ -45,10 +44,10 @@ public class CustomHandshakeHandler extends AbstractHandshakeHandler implements 
         final SecurityContextHolderStrategy contextHolderStrategy = SecurityContextHolder.getContextHolderStrategy();
         final Authentication authentication = contextHolderStrategy.getContext().getAuthentication();
         try {
-            if (authentication.getPrincipal() instanceof JwtUserWrapper jwtUserWrapper) {
+            if (authentication != null && authentication.getPrincipal() instanceof JwtUserWrapper jwtUserWrapper) {
                 if (jwtUserWrapper.isBackendWrapper()) {
-                    final JwtSecurityUser jwtSecurityUser = jwtUserWrapper.getJwtUser();
-                    return new JwtAuthenticationToken(jwtSecurityUser, jwtSecurityUser.getAuthorities());
+                    final JwtUser jwtSecurityUser = jwtUserWrapper.getJwtUser();
+                    return jwtSecurityUser != null ? new JwtAuthenticationToken(jwtSecurityUser, jwtSecurityUser.getAuthorities()) : null;
                 }
                 return authentication;
             }

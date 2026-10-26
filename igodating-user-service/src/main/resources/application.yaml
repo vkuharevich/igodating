@@ -16,7 +16,7 @@ jwt:
       -----END PUBLIC KEY-----
     #openssl ec -in private.pem -pubout -out public.pem
     back-2-back-key: "vxe?MmC=_0h93_87hh}uQ$`|JMk)xP-Y"
-    secret-key: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQgb5npLHd0Bk61bNnjK632uwmBfrF7I8hoPgaOZjyhh+BrPDO6CL6D/aW/yPObXXm7SpZogmRwGROcOA3yUleg==
+    secret-key: 6kuecH2yngcoCrkAyKqQsxTxuNMpC4IUd6wyDWOik1Okk15ztoqPa+aQk5dI2l/19jSWCEQYq9sHPux6jdpnHw==
     #Просто для базовой секьюрки, потом обязательно переделывается
   access-lifetime: 1h #10m optimal for production
   refresh-lifetime: 60d
@@ -26,7 +26,7 @@ spring:
   datasource:
     hikari:
       minimum-idle: 1
-      maximum-pool-size: 50
+      maximum-pool-size: 20
     url: jdbc:postgresql://postgres:5432/igodating
     username: postgres
     password: postgres

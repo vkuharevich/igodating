@@ -1,11 +1,10 @@
 package com.igodating.chat.api.request;
 
-import com.igodating.boot.user.api.global.security.jwt.JwtSecurityUser;
-import com.igodating.boot.user.api.request.SecurityRequestModifier;
-import com.igodating.boot.user.api.validation.SecurityRequestModify;
-import com.igodating.commons.common.request.PaginationRequest;
+import com.igodating.commons.dto.PaginationRequest;
+import com.igodating.commons.security.SecurityRequestModifier;
+import com.igodating.commons.security.SecurityRequestModify;
+import com.igodating.commons.security.models.JwtUser;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -24,12 +23,11 @@ public class GetMessagesByPageRequest implements SecurityRequestModifier {
     @NotNull
     @Valid
     private PaginationRequest paginationRequest;
-    @Min(1)
     private long chatId;
     private Long userId;
 
     @Override
-    public void modifyRequest(JwtSecurityUser principal) {
-        userId = principal.getCurrentProfileReferenceId();
+    public void modifyRequest(JwtUser principal) {
+        userId = principal.getId();
     }
 }

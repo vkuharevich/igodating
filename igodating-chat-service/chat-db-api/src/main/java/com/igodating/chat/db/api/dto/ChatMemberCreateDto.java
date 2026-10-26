@@ -1,6 +1,5 @@
 package com.igodating.chat.db.api.dto;
 
-import com.igodating.commons.global.ProfileType;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -14,7 +13,9 @@ import lombok.Setter;
 @EqualsAndHashCode
 public class ChatMemberCreateDto {
 
-    private long profileId;
-    private ProfileType profileType;
+    private long userId;
+    /**
+     * The user's name as the user service had it when the user joined the chat.
+     */
     private String userName;
 }

@@ -3,6 +3,8 @@ package com.igodating.service.impl;
 import com.igodating.dto.questionarytype.view.RecommendationView;
 import com.igodating.dto.recommendations.request.RecommendationsFilter;
 import com.igodating.dto.recommendations.request.RecommendationsRequest;
+import com.igodating.exception.ValidationException;
+import com.igodating.model.AnswerOption;
 import com.igodating.model.FilterType;
 import com.igodating.model.Question;
 import com.igodating.model.Questionary;
@@ -10,6 +12,7 @@ import com.igodating.model.QuestionaryFilter;
 import com.igodating.model.QuestionaryType;
 import com.igodating.service.QuestionaryService;
 import com.igodating.service.RecommendationService;
+import com.igodating.utils.UserUtils;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
@@ -18,13 +21,13 @@ import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.SliceImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -48,15 +51,6 @@ public class RecommendationServiceImpl implements RecommendationService {
             )
             """;
 
-    private static final String WITH_FILTERED_QUESTIONARIES = """
-            , filtered_questionaries as (
-            select a.questionary_id as questionary_id
-            from answer a
-            where (%s)
-            group by a.questionary_id
-            )
-            """;
-
     private static final String SQL_SEMANTIC_DISTANCE = "(1.0 - ((q.semantic_vector <=> (select semantic_vector from defining_questionary limit 1)) - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
 
     private static final String SQL_FACTOR_DISTANCE = "(1.0 - ((q.factor_vector <=> (select factor_vector from defining_questionary limit 1)) - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
@@ -67,28 +61,30 @@ public class RecommendationServiceImpl implements RecommendationService {
             "(%s * " + SQL_SEMANTIC_DISTANCE + ") + (%s * " + SQL_FACTOR_DISTANCE + ") as score" +
             " from questionary q ";
 
-    private static final String JOIN_FILTERED  = """
-            inner join filtered_questionaries on filtered_questionaries.questionary_id = q.id
+    // Each filter is matched by an answer of its own: one answer row can't satisfy questions it doesn't belong to.
+    private static final String ANSWER_MATCHES = """
+            and exists (select 1 from answer a where a.questionary_id = q.id and %s)
             """;
 
     private static final String ANSWER_VALUE_CHOICE_IN = """
-            (a.question_id = %s and a.chosen_options_keys @> %s::varchar(2)[])
+            a.question_id = %s and a.chosen_options_keys @> %s::varchar(2)[]
             """;
 
     private static final String ANSWER_VALUE_NUMERIC_BETWEEN = """
-            (a.question_id = %s and a.numeric_value between %s and %s)
+            a.question_id = %s and a.numeric_value between %s and %s
             """;
 
     private static final String ANSWER_VALUE_NUMERIC_FROM = """
-            (a.question_id = %s and a.numeric_value >= %s)
+            a.question_id = %s and a.numeric_value >= %s
             """;
 
     private static final String ANSWER_VALUE_NUMERIC_TO = """
-            (a.question_id = %s and a.numeric_value <= %s)
+            a.question_id = %s and a.numeric_value <= %s
             """;
 
+    // Vectors still at zero would compare as NaN and come out on top.
     private static final String WHERE_CLAUSE = """
-            where q.user_id <> %s and q.status = 'PUBLISHED'
+            where q.user_id <> %s and q.status = 'PUBLISHED' and q.vectors_initialized
             """;
 
     private static final String ORDER_BY_SCORE = "order by score DESC";
@@ -102,43 +98,40 @@ public class RecommendationServiceImpl implements RecommendationService {
     @Transactional(readOnly = true)
     public Slice<RecommendationView> getRecommendations(RecommendationsRequest request) {
         Questionary questionary = questionaryService.getModelById(request.questionaryId());
+        if (!Objects.equals(questionary.getUserId(), UserUtils.getCurrentUserId())) {
+            throw new ValidationException("Юзер не имеет права на подбор по анкете %s".formatted(request.questionaryId()));
+        }
         QuestionaryType type = questionary.getType();
 
-        String sql = WITH_DEFINING_QUESTIONARY.formatted(request.questionaryId());
-        boolean joinToFiltered = false;
-        if (!CollectionUtils.isEmpty(request.filters())) {
-            joinToFiltered = true;
-            Map<Long, QuestionaryFilter> filterMap = type.getQuestionBlocks().stream()
-                    .flatMap(q -> q.getQuestions().stream())
-                    .map(Question::getFilter)
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.toMap(QuestionaryFilter::getId, v -> v));
+        Map<Long, Question> questionsByFilterId = type.getQuestionBlocks().stream()
+                .flatMap(q -> q.getQuestions().stream())
+                .filter(q -> q.getFilter() != null)
+                .collect(Collectors.toMap(q -> q.getFilter().getId(), q -> q));
 
-            String filteredQuestionaries = WITH_FILTERED_QUESTIONARIES;
-            List<String> predicates = new ArrayList<>();
+        List<String> predicates = new ArrayList<>();
+        if (request.filters() != null) {
             for (RecommendationsFilter recommendationsFilter : request.filters()) {
-                QuestionaryFilter filter = filterMap.get(recommendationsFilter.filterId());
-                if (filter != null) {
-                    Long questionId = filter.getQuestion().getId();
-                    fillPredicates(filter.getType(), predicates, questionId, recommendationsFilter.optionValues(), recommendationsFilter.valueFrom(), recommendationsFilter.valueTo());
+                Question question = questionsByFilterId.get(recommendationsFilter.filterId());
+                if (question != null) {
+                    validateOptionValues(question, recommendationsFilter.optionValues());
+                    fillPredicates(question.getFilter().getType(), predicates, question.getId(), recommendationsFilter.optionValues(), recommendationsFilter.valueFrom(), recommendationsFilter.valueTo());
                 }
             }
-            for (QuestionaryFilter filter : filterMap.values()) {
-                if (!filter.getIsPublic()) {
-                    Long questionId = filter.getQuestion().getId();
-                    fillPredicates(filter.getType(), predicates, questionId, filter.getDefaultOptionsInSetKeys(), filter.getDefaultNumericValueFrom(), filter.getDefaultNumericValueTo());
-                }
+        }
+        // Hidden filters always apply, whatever the client sends.
+        for (Question question : questionsByFilterId.values()) {
+            QuestionaryFilter filter = question.getFilter();
+            if (!filter.getIsPublic()) {
+                fillPredicates(filter.getType(), predicates, question.getId(), filter.getDefaultOptionsInSetKeys(), filter.getDefaultNumericValueFrom(), filter.getDefaultNumericValueTo());
             }
-            String predicate = String.join(" and ", predicates);
-            filteredQuestionaries = filteredQuestionaries.formatted(predicate);
-            sql += filteredQuestionaries;
         }
 
+        String sql = WITH_DEFINING_QUESTIONARY.formatted(request.questionaryId());
         sql += SQL_SELECT.formatted(type.getSemanticLambdaPart(), type.getFactorLambdaPart());
-        if (joinToFiltered) {
-            sql += JOIN_FILTERED;
-        }
         sql += WHERE_CLAUSE.formatted(questionary.getUserId());
+        for (String predicate : predicates) {
+            sql += ANSWER_MATCHES.formatted(predicate);
+        }
         sql += ORDER_BY_SCORE;
 
         int extraLimit = request.limit() + 1;
@@ -150,25 +143,38 @@ public class RecommendationServiceImpl implements RecommendationService {
         List<RecommendationView> resultList = query.getResultStream().map(
                 rs -> build((Object[]) rs)
         ).toList();
+        // The extra row only tells whether there is a next page; it belongs to that page.
+        boolean hasNext = resultList.size() > request.limit();
+        List<RecommendationView> content = hasNext ? resultList.subList(0, request.limit()) : resultList;
 
-        return new SliceImpl<>(resultList, resultList.isEmpty() ? Pageable.unpaged() : Pageable.ofSize(resultList.size()), extraLimit == resultList.size());
+        return new SliceImpl<>(content, content.isEmpty() ? Pageable.unpaged() : Pageable.ofSize(content.size()), hasNext);
+    }
+
+    private void validateOptionValues(Question question, String[] optionValues) {
+        if (optionValues == null) {
+            return;
+        }
+        Set<String> optionKeys = question.getAnswerOptions().stream().map(AnswerOption::getKey).collect(Collectors.toSet());
+        for (String optionValue : optionValues) {
+            if (!optionKeys.contains(optionValue)) {
+                throw new ValidationException("Опция с ключом %s не представлена в вопросе %s".formatted(optionValue, question.getId()));
+            }
+        }
     }
 
     private void fillPredicates(FilterType type, List<String> predicates, Long questionId, String[] optionValues, Float valueFrom, Float valueTo) {
         if (type.equals(FilterType.VALUE_IN_RANGE)) {
             if (valueFrom != null && valueTo != null) {
                 predicates.add(ANSWER_VALUE_NUMERIC_BETWEEN.formatted(questionId, valueFrom, valueTo));
-            } else {
-                if (valueFrom != null) {
-                    predicates.add(ANSWER_VALUE_NUMERIC_FROM.formatted(questionId, valueFrom));
-                } else {
-                    predicates.add(ANSWER_VALUE_NUMERIC_TO.formatted(questionId, valueTo));
-                }
+            } else if (valueFrom != null) {
+                predicates.add(ANSWER_VALUE_NUMERIC_FROM.formatted(questionId, valueFrom));
+            } else if (valueTo != null) {
+                predicates.add(ANSWER_VALUE_NUMERIC_TO.formatted(questionId, valueTo));
             }
         }
-        if (type.equals(FilterType.CHOICE_IN_SET)) {
+        if (type.equals(FilterType.CHOICE_IN_SET) && optionValues != null && optionValues.length > 0) {
             predicates.add(ANSWER_VALUE_CHOICE_IN.formatted(questionId, "array[" + Arrays.stream(optionValues)
-                    .map(v -> "'" + v + "'")
+                    .map(v -> "'" + v.replace("'", "''") + "'")
                     .collect(Collectors.joining(","))  + "]"));
         }
     }

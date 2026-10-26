@@ -10,7 +10,7 @@ import com.igodating.chat.db.api.dto.ChatPaginationDto;
 import com.igodating.chat.db.api.dto.MessageDto;
 import org.mapstruct.Mapper;
 
-@Mapper
+@Mapper(componentModel = "spring")
 public interface MessageMapper {
 
     MessageShared mapMessageToShared(MessageDto message);

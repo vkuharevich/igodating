@@ -9,10 +9,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.Collection;
 import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.stream.Collectors;
 
 @Component
 @FieldDefaults(makeFinal = true, level = AccessLevel.PRIVATE)
@@ -24,8 +21,10 @@ public class ChatCache {
         this.chatService = chatService;
     }
 
+    // Membership changes are also dropped explicitly; the short lifetime bounds anything that slips past.
     LoadingCache<Long, Set<Long>> chatId2Members = CacheBuilder.newBuilder()
-            .expireAfterAccess(Duration.ofHours(6))
+            .expireAfterWrite(Duration.ofMinutes(5))
+            .maximumSize(10_000)
             .build(new CacheLoader<>() {
                 @Override
                 public Set<Long> load(Long chatId) {
@@ -34,20 +33,19 @@ public class ChatCache {
             });
 
     public Set<Long> getMembersByChat(long chatId) {
-        return chatId2Members.getUnchecked(chatId);
-    }
-
-    public Set<Long> getMembersByChats(Collection<Long> chatIds) {
-        try {
-            return chatId2Members.getAll(chatIds).values().stream()
-                    .flatMap(Collection::stream)
-                    .collect(Collectors.toSet());
-        } catch (ExecutionException e) {
-            throw new RuntimeException("Cant load members from chat id to chat cache");
+        final Set<Long> members = chatId2Members.getUnchecked(chatId);
+        // A chat with nobody in it may simply not exist yet; remembering that would lock out its future members.
+        if (members.isEmpty()) {
+            chatId2Members.invalidate(chatId);
         }
+        return members;
     }
 
+    /**
+     * Drops the chat's members now and once more after commit, since a read in between still sees the old ones.
+     */
     public void invalidate(long chatId) {
         chatId2Members.invalidate(chatId);
+        AfterCommit.run(() -> chatId2Members.invalidate(chatId));
     }
 }

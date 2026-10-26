@@ -1,195 +1,102 @@
 package com.igodating.chat.db.postgres;
 
 import com.igodating.chat.api.ChatType;
-import com.igodating.chat.api.request.*;
+import com.igodating.chat.api.request.ChatCreateRequest;
+import com.igodating.chat.api.request.CreateMessageRequest;
+import com.igodating.chat.api.request.GetChatRequest;
+import com.igodating.chat.api.request.GetChatsByPageRequest;
+import com.igodating.chat.api.request.GetMessagesByPageRequest;
 import com.igodating.chat.db.api.ChatRepository;
 import com.igodating.chat.db.api.ChatRestrictionDto;
 import com.igodating.chat.db.api.ChatRestrictionType;
-import com.igodating.chat.db.api.FileOperation;
-import com.igodating.chat.db.api.dto.*;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igodating.chat.db.api.dto.ChatDto;
+import com.igodating.chat.db.api.dto.ChatInfoByUserDto;
+import com.igodating.chat.db.api.dto.ChatMemberCreateDto;
+import com.igodating.chat.db.api.dto.ChatMemberDto;
+import com.igodating.chat.db.api.dto.ChatPaginationDto;
+import com.igodating.chat.db.api.dto.MessageDto;
 import com.igodating.commons.dto.Page;
 import com.igodating.commons.postgre_repostiry.AbstractDbRepository;
+import com.igodating.commons.postgre_repostiry.ArraySqlValue;
+import jakarta.persistence.EntityNotFoundException;
 import kr.pe.kwonnam.freemarkerdynamicqlbuilder.DynamicQuery;
 import kr.pe.kwonnam.freemarkerdynamicqlbuilder.FreemarkerDynamicQlBuilder;
 import org.postgresql.util.PGInterval;
-import org.postgresql.util.PGobject;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.EmptySqlParameterSource;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 @Transactional(readOnly = true)
 public class ChatPostgresRepository extends AbstractDbRepository implements ChatRepository {
 
     private final FreemarkerDynamicQlBuilder freemarkerDynamicQlBuilder;
 
-    public ChatPostgresRepository(NamedParameterJdbcTemplate jdbcTemplate, ObjectMapper objectMapper, FreemarkerDynamicQlBuilder freemarkerDynamicQlBuilder) {
+    public ChatPostgresRepository(NamedParameterJdbcTemplate jdbcTemplate, JsonMapper objectMapper, FreemarkerDynamicQlBuilder freemarkerDynamicQlBuilder) {
         super(jdbcTemplate, objectMapper);
         this.freemarkerDynamicQlBuilder = freemarkerDynamicQlBuilder;
     }
 
-    private final RowMapper<ChatDto> MAPPER_CHAT_DTO = (rs, j) -> {
-        final long chatId = rs.getLong("id");
-
-        List<Long> messageIds = getListArray(rs, "message_ids", Long.class);
-        List<String> messageTexts = getListArray(rs, "message_texts", String.class);
-        List<Long> creatorIds = getListArray(rs, "creator_ids", Long.class);
-        List<Long> creatorProfileIds = getListArray(rs, "creator_profile_ids", Long.class);
-        List<String> creatorProfileTypes = getListArray(rs, "creator_profile_types", String.class);
-        List<String> creatorNames = getListArray(rs, "creator_names", String.class);
-        List<Boolean> creatorKicked = getListArray(rs, "creator_kicked", Boolean.class);
-        List<PGobject> attachments = getListArray(rs, "message_attachments", PGobject.class);
-        List<Boolean> readMessages = getListArray(rs, "message_read", Boolean.class);
-        List<OffsetDateTime> messagesCreatedAt = getListArray(rs, "messages_created_at", OffsetDateTime.class);
-        List<OffsetDateTime> messagesUpdatedAt = getListArray(rs, "messages_updated_at", OffsetDateTime.class);
-
-        List<MessageDto> messages = new ArrayList<>();
-        List<MessageDto> unreadMessages = new ArrayList<>();
-
-        for (int i = 0; i < messageIds.size(); i++) {
-            final ChatMemberDto creator = ChatMemberDto.builder()
-                    .id(creatorIds.get(i))
-                    .fullName(creatorNames.get(i))
-                    .chatId(chatId)
-                    .kicked(creatorKicked.get(i))
-                    .profileType(ProfileType.valueOf(creatorProfileTypes.get(i)))
-                    .profileId(creatorProfileIds.get(i))
-                    .build();
-            final MessageDto messageDto = MessageDto.builder()
-                    .id(messageIds.get(i))
-                    .messageText(messageTexts.get(i))
-                    .creator(creator)
-                    .attachments(this.fromJson(attachments.get(i).getValue(), new TypeReference<>() {
-                    }))
-                    .createdAt(messagesCreatedAt.get(i))
-                    .updatedAt(messagesUpdatedAt.get(i))
-                    .build();
-            if (Boolean.TRUE.equals(readMessages.get(i))) {
-                messages.add(messageDto);
-            } else unreadMessages.add(messageDto);
-        }
-
-        return ChatDto.builder()
-                .id(chatId)
-                .title(rs.getString("title"))
-                .type(ChatType.valueOf(rs.getString("type")))
-                .avatar(this.fromJson(rs.getString("avatar"), SimpleImage.class))
-                .messages(messages)
-                .unreadMessages(unreadMessages)
-                .build();
-    };
-
-    private final RowMapper<ChatPaginationDto> MAPPER_CHAT_PAGINATION_DTO = (rs, j) -> {
-        final long chatId = rs.getLong("id");
-
-        List<Long> creatorIds = getListArray(rs, "member_ids", Long.class);
-        List<Long> creatorProfileIds = getListArray(rs, "member_profile_ids", Long.class);
-        List<String> creatorProfileTypes = getListArray(rs, "member_profile_types", String.class);
-        List<String> creatorNames = getListArray(rs, "member_names", String.class);
-        List<Boolean> creatorKicked = getListArray(rs, "member_kicked", Boolean.class);
-
-        List<ChatMemberDto> chatMembers = new ArrayList<>(creatorIds.size());
-
-        for (int i = 0; i < creatorIds.size(); i++) {
-            final ChatMemberDto chatMember = ChatMemberDto.builder()
-                    .id(creatorIds.get(i))
-                    .fullName(creatorNames.get(i))
-                    .chatId(chatId)
-                    .kicked(creatorKicked.get(i))
-                    .profileType(ProfileType.valueOf(creatorProfileTypes.get(i)))
-                    .profileId(creatorProfileIds.get(i))
-                    .build();
-            chatMembers.add(chatMember);
-        }
-
-        MessageDto lastMessage = null;
-        final Long lastMessageId = rs.getObject("message_id", Long.class);
-        if (lastMessageId != null) {
-            final ChatMemberDto creator = ChatMemberDto.builder()
-                    .id(rs.getLong("message_creator_id"))
-                    .fullName(rs.getString("creator_name"))
-                    .chatId(chatId)
-                    .kicked(rs.getBoolean("creator_kicked"))
-                    .profileType(ProfileType.valueOf(rs.getString("message_creator_profile_type")))
-                    .profileId(rs.getLong("message_creator_profile_id"))
-                    .build();
-
-            lastMessage = MessageDto.builder()
-                    .id(lastMessageId)
-                    .messageText(rs.getString("message"))
-                    .creator(creator)
-                    .attachments(this.fromJson(rs.getString("attachments"), new TypeReference<>() {
-                    }))
-                    .createdAt(rs.getObject("message_created_at", OffsetDateTime.class))
-                    .updatedAt(rs.getObject("message_updated_at", OffsetDateTime.class))
-                    .build();
-        }
-
-        return ChatPaginationDto.builder()
-                .id(chatId)
-                .title(rs.getString("title"))
-                .type(ChatType.valueOf(rs.getString("type")))
-                .avatar(this.fromJson(rs.getString("avatar"), SimpleImage.class))
-                .lastMessage(lastMessage)
-                .chatMembers(chatMembers)
-                .build();
-    };
-
     private final RowMapper<MessageDto> MAPPER_MESSAGE_DTO = (rs, j) -> {
         final ChatMemberDto creator = ChatMemberDto.builder()
                 .id(rs.getLong("creator_id"))
+                .userId(rs.getLong("creator_user_id"))
                 .fullName(rs.getString("creator_name"))
                 .chatId(rs.getLong("chat_id"))
                 .kicked(rs.getBoolean("creator_kicked"))
-                .profileType(ProfileType.valueOf(rs.getString("creator_profile_type")))
-                .profileId(rs.getLong("creator_profile_id"))
                 .build();
 
         return MessageDto.builder()
                 .id(rs.getLong("id"))
                 .messageText(rs.getString("message"))
                 .creator(creator)
-                .attachments(this.fromJson(rs.getString("attachments"), new TypeReference<>() {
-                }))
                 .createdAt(rs.getObject("created_at", OffsetDateTime.class))
                 .updatedAt(rs.getObject("updated_at", OffsetDateTime.class))
                 .build();
     };
 
-    @Override
-    public Set<String> getAllowedFilesExtensions(FileOperation operationName) {
-        return new HashSet<>(this.jdbcTemplate.queryForList("""
-                        select extension
-                        from allowed_file_extensions
-                        where operation_name = :operationName""",
-                new MapSqlParameterSource("operationName", operationName.name()),
-                String.class));
-    }
+    private final RowMapper<ChatPaginationDto> MAPPER_CHAT_PAGINATION_DTO = (rs, j) -> {
+        final long chatId = rs.getLong("id");
+        return ChatPaginationDto.builder()
+                .id(chatId)
+                .title(rs.getString("title"))
+                .type(ChatType.valueOf(rs.getString("type")))
+                .lastMessage(this.mapLastMessage(rs, chatId))
+                .chatMembers(this.mapChatMembers(rs, chatId))
+                .build();
+    };
 
     @Override
     @Transactional
     public Long createChat(ChatCreateRequest request) {
         final MapSqlParameterSource parameterSource = new MapSqlParameterSource()
                 .addValue("title", request.getTitle())
-                .addValue("type", request.getType().name())
-                .addValue("avatar", this.toJson(request.getAvatar()), Types.OTHER);
+                .addValue("type", request.getType().name());
         return this.jdbcTemplate.queryForObject("""
-                insert into chats (title, type, avatar)
-                values (:title, :type, :avatar)
+                insert into chats (title, type)
+                values (:title, :type)
                 returning id
                 """, parameterSource, Long.class);
     }
 
     @Override
+    @Transactional
     public boolean updateCreator(long chatId, long chatMemberId) {
         return this.jdbcTemplate.update("""
                 update chats
@@ -200,64 +107,88 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
     }
 
     @Override
+    public Optional<ChatType> getChatType(long chatId) {
+        return this.jdbcTemplate.queryForList("""
+                        select type
+                        from chats
+                        where id = :chatId
+                        """, new MapSqlParameterSource("chatId", chatId), String.class)
+                .stream()
+                .findFirst()
+                .map(ChatType::valueOf);
+    }
+
+    @Override
+    public Optional<Long> findPrivateChat(long userId, long opponentId) {
+        return this.jdbcTemplate.queryForList("""
+                        select c.id
+                        from chats c
+                        join chat_members me on me.chat_id = c.id and me.user_id = :userId and not me.kicked
+                        join chat_members opponent on opponent.chat_id = c.id and opponent.user_id = :opponentId and not opponent.kicked
+                        where c.type = :type
+                        order by c.id
+                        limit 1
+                        """, new MapSqlParameterSource("userId", userId)
+                        .addValue("opponentId", opponentId)
+                        .addValue("type", ChatType.PRIVATE.name()), Long.class)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
     public ChatDto getById(long chatId, GetChatRequest request, long messagesLimit) {
-        return this.jdbcTemplate.queryForObject("""
-                with chat_member as (
-                select id from chat_members cm
-                where cm.profile_id = :profileId and cm.chat_id = :chatId),
-                                
-                unread_messages_from_chat as (
-                select * from messages m
-                join unread_messages um on um.message_id = m.id and um.member_id = (select id from chat_member)
-                where m.chat_id = :chatId
-                order by m.id desc),
-                                
-                read_messages_from_chat as (
-                select * from messages m
-                left join unread_messages um on um.message_id = m.id and um.member_id = (select id from chat_member)
-                where m.chat_id = :chatId and um.message_id is null
-                order by m.id desc
-                limit :messagesLimit)
-                                
-                select
-                c.id,
-                c.title,
-                c.type,
-                c.creator_id,
-                c.avatar,
-                m.message_ids,
-                m.message_texts,
-                m.creator_ids,
-                m.creator_profile_types,
-                m.creator_profile_ids,
-                m.creator_names,
-                m.creator_kicked,
-                m.message_attachments,
-                m.message_read,
-                m.messages_created_at,
-                m.messages_updated_at
-                from chats c
-                    left join(select m.chat_id,
-                              array_agg(m.id order by m.id) as message_ids,
-                              array_agg(m.message order by m.id) as message_texts,
-                              array_agg(m.chat_member_id order by m.id) as creator_ids,
-                              array_agg(m.attachments order by m.id) as message_attachments,
-                              array_agg(m.read order by m.id) as message_read,
-                              array_agg(m.created_at order by m.id) as messages_created_at,
-                              array_agg(m.updated_at order by m.id) as messages_updated_at,
-                              array_agg(cm.profile_id order by cm.chat_id) as creator_profile_ids,
-                              array_agg(cm.profile_type order by cm.chat_id) as creator_profile_types,
-                              array_agg(cm.user_name order by cm.chat_id) as creator_names,
-                              array_agg(cm.kicked order by cm.chat_id) as creator_kicked
-                              from (select *, (false) as read from unread_messages_from_chat um
-                                    union
-                                    select *, (true) as read from read_messages_from_chat rm) m
-                              left join chat_members cm on cm.id = m.chat_member_id
-                              group by m.chat_id) m on m.chat_id = c.id
-                where id = :chatId
-                """, new MapSqlParameterSource("chatId", chatId)
-                .addValue("profileId", request.getProfileId())
-                .addValue("messagesLimit", messagesLimit), MAPPER_CHAT_DTO);
+        final MapSqlParameterSource parameterSource = new MapSqlParameterSource("chatId", chatId)
+                .addValue("userId", request.getUserId(), Types.BIGINT)
+                .addValue("messagesLimit", messagesLimit);
+        final ChatDto chat = this.jdbcTemplate.query("""
+                        select id, title, type
+                        from chats
+                        where id = :chatId
+                        """, parameterSource, (rs, i) -> ChatDto.builder()
+                        .id(rs.getLong("id"))
+                        .title(rs.getString("title"))
+                        .type(ChatType.valueOf(rs.getString("type")))
+                        .messages(new ArrayList<>())
+                        .unreadMessages(new ArrayList<>())
+                        .build())
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new EntityNotFoundException("Chat " + chatId + " not found"));
+
+        // Everything the reader has not read yet, plus the latest messages they have.
+        this.jdbcTemplate.query("""
+                with reader as (
+                    select id from chat_members
+                    where chat_id = :chatId and user_id = :userId
+                )
+                (select m.id, m.message, m.chat_id, m.created_at, m.updated_at,
+                        cm.id as creator_id, cm.user_id as creator_user_id, cm.user_name as creator_name, cm.kicked as creator_kicked,
+                        false as read
+                 from messages m
+                 join unread_messages um on um.message_id = m.id and um.member_id = (select id from reader)
+                 join chat_members cm on cm.id = m.chat_member_id
+                 where m.chat_id = :chatId)
+                union all
+                (select m.id, m.message, m.chat_id, m.created_at, m.updated_at,
+                        cm.id as creator_id, cm.user_id as creator_user_id, cm.user_name as creator_name, cm.kicked as creator_kicked,
+                        true as read
+                 from messages m
+                 join chat_members cm on cm.id = m.chat_member_id
+                 where m.chat_id = :chatId
+                   and not exists (select 1 from unread_messages um
+                                   where um.message_id = m.id and um.member_id = (select id from reader))
+                 order by m.id desc
+                 limit :messagesLimit)
+                order by id
+                """, parameterSource, rs -> {
+            final MessageDto message = MAPPER_MESSAGE_DTO.mapRow(rs, rs.getRow());
+            if (rs.getBoolean("read")) {
+                chat.getMessages().add(message);
+            } else {
+                chat.getUnreadMessages().add(message);
+            }
+        });
+        return chat;
     }
 
     @Override
@@ -266,7 +197,7 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
                 .addValue("type", Optional.ofNullable(request.getType())
                         .map(Enum::name)
                         .orElse(null))
-                .addValue("profileId", request.getProfileId());
+                .addValue("userId", request.getUserId());
         return pageQuery(MAPPER_CHAT_PAGINATION_DTO, parameterSource, this.freemarkerDynamicQlBuilder, "getChatsByPage")
                 .setCurrentPage(request.getPaginationRequest().getNum());
     }
@@ -277,25 +208,24 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
         final MapSqlParameterSource parameterSource = new MapSqlParameterSource()
                 .addValue("message", request.getMessageText())
                 .addValue("chatId", chatId)
-                .addValue("profileId", request.getProfileReferenceId())
-                .addValue("attachments", this.toJson(request.getAttachments()), Types.OTHER);
+                .addValue("userId", request.getUserId());
         return this.jdbcTemplate.queryForObject("""
-                with existed_chat_member as(
+                with author as (
                     select cm.id,
-                           cm.profile_type,
+                           cm.user_id,
                            cm.user_name,
-                           cm.profile_id,
                            cm.kicked
                     from chat_members cm
-                    where cm.profile_id = :profileId and cm.chat_id = :chatId
+                    where cm.user_id = :userId and cm.chat_id = :chatId and not cm.kicked
                 )
-                insert into messages (message, chat_id, chat_member_id, attachments)
-                values (:message, :chatId, (select id from existed_chat_member), :attachments)
-                returning id, message, chat_id, (select id from existed_chat_member) as creator_id,
-                    (select profile_type from existed_chat_member) as creator_profile_type,
-                    (select user_name from existed_chat_member) as creator_name,
-                    (select profile_id from existed_chat_member) as creator_profile_id,
-                    (select kicked from existed_chat_member) as creator_kicked, attachments, created_at, updated_at
+                insert into messages (message, chat_id, chat_member_id)
+                values (:message, :chatId, (select id from author))
+                returning id, message, chat_id,
+                    (select id from author) as creator_id,
+                    (select user_id from author) as creator_user_id,
+                    (select user_name from author) as creator_name,
+                    (select kicked from author) as creator_kicked,
+                    created_at, updated_at
                 """, parameterSource, MAPPER_MESSAGE_DTO);
     }
 
@@ -308,77 +238,102 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
     }
 
     @Override
+    @Transactional
     public Long addChatMember(long chatId, ChatMemberCreateDto dto) {
-        final MapSqlParameterSource sqlParameterSource = new MapSqlParameterSource()
-                .addValue("chatId", chatId)
-                .addValue("profileId", dto.getProfileId())
-                .addValue("profileType", dto.getProfileType().name())
-                .addValue("userName", dto.getUserName());
-        return this.jdbcTemplate.queryForObject("""
-                insert into chat_members (profile_id, chat_id, profile_type, user_name)
-                values (:profileId, :chatId, :profileType, :userName)
-                returning id""", sqlParameterSource, Long.class);
+        return this.jdbcTemplate.queryForObject(ADD_CHAT_MEMBER_SQL + " returning id",
+                this.chatMemberParameters(chatId, dto), Long.class);
     }
 
     @Override
     @Transactional
     public boolean addChatMembers(long chatId, Collection<ChatMemberCreateDto> createDtoList) {
         final MapSqlParameterSource[] sqlParameterSources = createDtoList.stream()
-                .map(createDto -> new MapSqlParameterSource("chatId", chatId)
-                        .addValue("profileId", createDto.getProfileId())
-                        .addValue("profileType", createDto.getProfileType().name())
-                        .addValue("userName", createDto.getUserName()))
+                .map(createDto -> this.chatMemberParameters(chatId, createDto))
                 .toArray(MapSqlParameterSource[]::new);
-        return this.jdbcTemplate.batchUpdate("""
-                insert into chat_members (profile_id, chat_id, profile_type, user_name)
-                values (:profileId, :chatId, :profileType, :userName)""", sqlParameterSources).length == createDtoList.size();
+        return this.jdbcTemplate.batchUpdate(ADD_CHAT_MEMBER_SQL, sqlParameterSources).length == createDtoList.size();
+    }
+
+    // A user who left the chat earlier comes back as the same member, with the name refreshed.
+    private static final String ADD_CHAT_MEMBER_SQL = """
+            insert into chat_members (user_id, chat_id, user_name)
+            values (:userId, :chatId, :userName)
+            on conflict (user_id, chat_id) do update
+            set kicked = false, user_name = excluded.user_name, updated_at = now()
+            """;
+
+    private MapSqlParameterSource chatMemberParameters(long chatId, ChatMemberCreateDto dto) {
+        return new MapSqlParameterSource("chatId", chatId)
+                .addValue("userId", dto.getUserId())
+                .addValue("userName", dto.getUserName());
     }
 
     @Override
     public Set<Long> getMembersByChatId(long chatId) {
-        return this.jdbcTemplate.query("""
-                select profile_id
+        return new HashSet<>(this.jdbcTemplate.queryForList("""
+                select user_id
                 from chat_members
-                where chat_id = :chatId
-                """, new MapSqlParameterSource("chatId", chatId), rs -> {
-            Set<Long> memberIds = new HashSet<>();
-            while (rs.next()) {
-                memberIds.add(rs.getLong("profile_id"));
-            }
-            return memberIds;
-        });
+                where chat_id = :chatId and not kicked
+                """, new MapSqlParameterSource("chatId", chatId), Long.class));
     }
 
     @Override
     @Transactional
-    public boolean leaveChat(long chatId, long profileId) {
-        return this.jdbcTemplate.update("""
-                delete
-                from chat_members
-                where profile_id = :profileId
-                """, new MapSqlParameterSource("profileId", profileId)) == 1;
+    public boolean leaveChat(long chatId, long userId) {
+        final MapSqlParameterSource parameterSource = new MapSqlParameterSource("chatId", chatId)
+                .addValue("userId", userId);
+        // The member row stays so the messages written before keep their author.
+        final boolean left = this.jdbcTemplate.update("""
+                update chat_members
+                set kicked = true, updated_at = now()
+                where chat_id = :chatId and user_id = :userId and not kicked
+                """, parameterSource) == 1;
+        if (left) {
+            this.jdbcTemplate.update("""
+                    delete from unread_messages
+                    where member_id = (select id from chat_members where chat_id = :chatId and user_id = :userId)
+                    """, parameterSource);
+        }
+        return left;
     }
 
     @Override
     @Transactional
-    public boolean readMessages(long chatId, long profileId, Collection<Long> messageIds) {
+    public void lockChatMember(long chatId, long userId) {
+        this.jdbcTemplate.queryForList("""
+                select id
+                from chat_members
+                where chat_id = :chatId and user_id = :userId
+                for no key update
+                """, new MapSqlParameterSource("chatId", chatId)
+                .addValue("userId", userId), Long.class);
+    }
+
+    @Override
+    @Transactional
+    public boolean readMessages(long chatId, long userId, Collection<Long> messageIds) {
+        if (messageIds.isEmpty()) {
+            return false;
+        }
         return this.jdbcTemplate.update("""
                 delete from unread_messages um
-                where um.member_id = (select id from chat_members where profile_id = :profileId and chat_id = :chatId) and message_id = any(:messageIds)
-                """, new MapSqlParameterSource("profileId", profileId)
+                where um.member_id = (select id from chat_members where user_id = :userId and chat_id = :chatId)
+                  and um.message_id = any(:messageIds)
+                """, new MapSqlParameterSource("userId", userId)
                 .addValue("messageIds", ArraySqlValue.create(messageIds, Long.class))
-                .addValue("chatId", chatId)) == messageIds.size();
+                .addValue("chatId", chatId)) > 0;
     }
 
-    public Map<ChatType, Long> getAllUnreadMessageCountGroupedByChatType(Long profileId) {
+    @Override
+    public Map<ChatType, Long> getAllUnreadMessageCountGroupedByChatType(Long userId) {
         return this.jdbcTemplate.query("""
-                select distinct c.type, count(*) over(partition by c.type) as total_by_type
+                select c.type, count(*) as total_by_type
                 from unread_messages um
+                join chat_members cm on cm.id = um.member_id
                 join messages m on m.id = um.message_id
                 join chats c on c.id = m.chat_id
-                join chat_members cm on cm.profile_id = :profileId
-                where um.member_id = cm.id
-                """, new MapSqlParameterSource("profileId", profileId), rs -> {
+                where cm.user_id = :userId
+                group by c.type
+                """, new MapSqlParameterSource("userId", userId), rs -> {
             final Map<ChatType, Long> type2Count = new EnumMap<>(ChatType.class);
             while (rs.next()) {
                 type2Count.put(ChatType.valueOf(rs.getString("type")), rs.getLong("total_by_type"));
@@ -388,103 +343,34 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
     }
 
     @Override
-    public List<ChatInfoByUserDto> getChatSummaryByUser(Long profileId) {
+    public List<ChatInfoByUserDto> getChatSummaryByUser(Long userId) {
         final MapSqlParameterSource sqlParameterSource = new MapSqlParameterSource()
-                .addValue("profileId", profileId);
+                .addValue("userId", userId);
         final DynamicQuery dynamicQuery = this.freemarkerDynamicQlBuilder.buildQuery("getChatSummary", sqlParameterSource.getValues());
         return this.jdbcTemplate.getJdbcOperations().query(dynamicQuery.getQueryString(), (rs, i) -> {
             final long chatId = rs.getLong("id");
-
-            List<Long> creatorIds = getListArray(rs, "member_ids", Long.class);
-            List<Long> creatorProfileIds = getListArray(rs, "member_profile_ids", Long.class);
-            List<String> creatorProfileTypes = getListArray(rs, "member_profile_types", String.class);
-            List<String> creatorNames = getListArray(rs, "member_names", String.class);
-            List<Boolean> creatorKicked = getListArray(rs, "member_kicked", Boolean.class);
-
-            List<ChatMemberDto> chatMembers = new ArrayList<>(creatorIds.size());
-
-            for (int j = 0; j < creatorIds.size(); j++) {
-                final ChatMemberDto chatMember = ChatMemberDto.builder()
-                        .id(creatorIds.get(j))
-                        .fullName(creatorNames.get(j))
-                        .chatId(chatId)
-                        .kicked(creatorKicked.get(j))
-                        .profileType(ProfileType.valueOf(creatorProfileTypes.get(j)))
-                        .profileId(creatorProfileIds.get(j))
-                        .build();
-                chatMembers.add(chatMember);
-            }
-
-            final ChatMemberDto messageCreator = ChatMemberDto.builder()
-                    .id(rs.getLong("message_creator_id"))
-                    .fullName(rs.getString("creator_name"))
-                    .chatId(chatId)
-                    .kicked(rs.getBoolean("creator_kicked"))
-                    .profileType(ProfileType.valueOf(rs.getString("message_creator_profile_type")))
-                    .profileId(rs.getLong("message_creator_profile_id"))
-                    .build();
-
-            final MessageDto lastMessage = MessageDto.builder()
-                    .id(rs.getLong("message_id"))
-                    .messageText(rs.getString("message"))
-                    .creator(messageCreator)
-                    .attachments(this.fromJson(rs.getString("attachments"), new TypeReference<>() {
-                    }))
-                    .createdAt(rs.getObject("message_created_at", OffsetDateTime.class))
-                    .updatedAt(rs.getObject("message_updated_at", OffsetDateTime.class))
-                    .build();
-
             return ChatInfoByUserDto.builder()
                     .chatTitle(rs.getString("title"))
                     .chatType(ChatType.valueOf(rs.getString("type")))
                     .id(chatId)
-                    .lastMessage(lastMessage)
-                    .chatMembers(chatMembers)
-                    .avatar(this.fromJson(rs.getString("avatar"), SimpleImage.class))
+                    .lastMessage(this.mapLastMessage(rs, chatId))
+                    .chatMembers(this.mapChatMembers(rs, chatId))
                     .unreadMessages(rs.getInt("unread_messages"))
                     .build();
         }, dynamicQuery.getQueryParameterArray());
     }
 
     @Override
-    @Transactional
-    public boolean uploadChatAvatar(long chatId, SimpleImage image) {
-        final MapSqlParameterSource sqlParameterSource = new MapSqlParameterSource("id", chatId)
-                .addValue("avatar", this.toJson(image), Types.OTHER);
-        return this.jdbcTemplate.update("""
-                        update chats set avatar = :avatar
-                        where id = :id""",
-                sqlParameterSource) == 1;
-    }
-
-    @Override
-    public int getCountMessageByDuration(Duration duration, long chatId, long profileReferenceId) {
+    public int getCountMessageByDuration(Duration duration, long chatId, long userId) {
         return this.jdbcTemplate.queryForObject("""
                 select count(*)
                 from messages m
                 join chat_members cm on m.chat_member_id = cm.id
-                where m.chat_id = :chatId and cm.profile_id = :profileReferenceId
-                and m.created_at between (CASE WHEN :duration::interval notnull THEN now() - :duration::interval else m.created_at end) and now()
+                where m.chat_id = :chatId and cm.user_id = :userId
+                and (:duration::interval is null or m.created_at > now() - :duration::interval)
                 """, new MapSqlParameterSource("chatId", chatId)
-                .addValue("profileReferenceId", profileReferenceId)
-                .addValue("duration", duration, Types.OTHER), Integer.class);
-    }
-
-    @Override
-    public int getCountAttachmentsByDuration(Duration duration, long chatId, long profileReferenceId) {
-        try {
-            return this.jdbcTemplate.queryForObject("""
-                    select coalesce(sum(jsonb_array_length(attachments)), 0) as attachments_count
-                    from messages m
-                    join chat_members cm on m.chat_member_id = cm.id
-                    where m.chat_id = :chatId and cm.profile_id = :profileReferenceId
-                    and m.created_at between (CASE WHEN :duration::interval notnull THEN now() - :duration::interval else m.created_at end) and now()
-                    """, new MapSqlParameterSource("chatId", chatId)
-                    .addValue("profileReferenceId", profileReferenceId)
-                    .addValue("duration", duration, Types.OTHER), Integer.class);
-        } catch (EmptyResultDataAccessException e) {
-            return 0;
-        }
+                .addValue("userId", userId)
+                .addValue("duration", Optional.ofNullable(duration).map(Duration::toString).orElse(null), Types.OTHER), Integer.class);
     }
 
     @Override
@@ -510,5 +396,45 @@ public class ChatPostgresRepository extends AbstractDbRepository implements Chat
             }
             return restrictions;
         });
+    }
+
+    private MessageDto mapLastMessage(ResultSet rs, long chatId) throws SQLException {
+        final Long lastMessageId = rs.getObject("message_id", Long.class);
+        if (lastMessageId == null) {
+            return null;
+        }
+        final ChatMemberDto creator = ChatMemberDto.builder()
+                .id(rs.getLong("message_creator_id"))
+                .userId(rs.getLong("message_creator_user_id"))
+                .fullName(rs.getString("creator_name"))
+                .chatId(chatId)
+                .kicked(rs.getBoolean("creator_kicked"))
+                .build();
+        return MessageDto.builder()
+                .id(lastMessageId)
+                .messageText(rs.getString("message"))
+                .creator(creator)
+                .createdAt(rs.getObject("message_created_at", OffsetDateTime.class))
+                .updatedAt(rs.getObject("message_updated_at", OffsetDateTime.class))
+                .build();
+    }
+
+    private List<ChatMemberDto> mapChatMembers(ResultSet rs, long chatId) {
+        final List<Long> memberIds = getListArray(rs, "member_ids", Long.class);
+        final List<Long> memberUserIds = getListArray(rs, "member_user_ids", Long.class);
+        final List<String> memberNames = getListArray(rs, "member_names", String.class);
+        final List<Boolean> memberKicked = getListArray(rs, "member_kicked", Boolean.class);
+
+        final List<ChatMemberDto> chatMembers = new ArrayList<>(memberIds.size());
+        for (int i = 0; i < memberIds.size(); i++) {
+            chatMembers.add(ChatMemberDto.builder()
+                    .id(memberIds.get(i))
+                    .userId(memberUserIds.get(i))
+                    .fullName(memberNames.get(i))
+                    .chatId(chatId)
+                    .kicked(memberKicked.get(i))
+                    .build());
+        }
+        return chatMembers;
     }
 }

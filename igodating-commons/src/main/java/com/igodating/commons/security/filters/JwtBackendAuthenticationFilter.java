@@ -6,11 +6,10 @@ import com.igodating.commons.security.JwtConstants;
 import com.igodating.commons.security.models.JwtUser;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.security.SignatureException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -67,8 +66,11 @@ public class JwtBackendAuthenticationFilter extends OncePerRequestFilter {
             final Claims body = this.jwtParser
                     .parseSignedClaims(token)
                     .getPayload();
-            final Set<SimpleGrantedAuthority> authorities = Arrays.stream(body.get(JwtConstants.AUTHORITIES, String.class)
-                    .split(","))
+            final String authoritiesClaim = body.get(JwtConstants.AUTHORITIES, String.class);
+            if (authoritiesClaim == null) {
+                throw new MalformedJwtException("Backend token without authorities");
+            }
+            final Set<SimpleGrantedAuthority> authorities = Arrays.stream(authoritiesClaim.split(","))
                     .map(SimpleGrantedAuthority::new)
                     .collect(Collectors.toSet());
 
@@ -77,13 +79,13 @@ public class JwtBackendAuthenticationFilter extends OncePerRequestFilter {
 
             authentication.setDetails(authenticationDetailsSource.buildDetails(request));
             SecurityContextHolder.getContext().setAuthentication(authentication);
-            chain.doFilter(request, response);
-        } catch (ExpiredJwtException | IllegalArgumentException | SignatureException | MalformedJwtException |
-                 UnsupportedJwtException e) {
+        } catch (JwtException | IllegalArgumentException e) {
             if (!(e instanceof ExpiredJwtException)) {
                 log.error(e);
             }
             authenticationEntryPoint.commence(request, response, new AuthenticationServiceException("Invalid Backend token", e));
+            return;
         }
+        chain.doFilter(request, response);
     }
 }

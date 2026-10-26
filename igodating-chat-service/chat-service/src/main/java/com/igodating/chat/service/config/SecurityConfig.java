@@ -1,46 +1,39 @@
 package com.igodating.chat.service.config;
 
-import com.igodating.boot.commons.NoOpAuthenticationManager;
-import com.igodating.boot.commons.properties.ApplicationClientsProperties;
-import com.igodating.boot.commons.properties.JwtBackendProperties;
-import com.igodating.boot.commons.web.config.ActuatorSecurityConfig;
-import com.igodating.boot.commons.web.config.SwaggerSecurityConfig;
-import com.igodating.boot.user.api.auth.Http401AuthenticationEntryPoint;
-import com.igodating.boot.user.api.auth.JwtBackendAuthenticationFilter;
-import com.igodating.boot.user.api.auth.JwtUserAuthenticationFilter;
 import com.igodating.chat.api.ChatRoutes;
-import com.igodating.commons.util.crypto.CryptoUtils;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import io.jsonwebtoken.security.Keys;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
+import com.igodating.chat.service.service.ChatWsRoutes;
+import com.igodating.chat.service.service.SecurityExpressions;
+import com.igodating.commons.properties.ApplicationClientsProperties;
+import com.igodating.commons.security.Http401AuthenticationEntryPoint;
+import com.igodating.commons.security.JwtSecurityConfiguration;
+import com.igodating.commons.security.NoOpAuthenticationManager;
+import com.igodating.commons.security.filters.JwtBackendAuthenticationFilter;
+import com.igodating.commons.security.filters.JwtUserAuthenticationFilter;
+import com.igodating.commons.web.config.ActuatorSecurityConfig;
+import com.igodating.commons.web.config.SwaggerSecurityConfig;
+import org.springframework.boot.autoconfigure.web.WebProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.messaging.Message;
-import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.messaging.access.intercept.MessageMatcherDelegatingAuthorizationManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.security.web.firewall.DefaultHttpFirewall;
-import org.springframework.security.web.firewall.HttpFirewall;
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
-@Import({ActuatorSecurityConfig.class, SwaggerSecurityConfig.class})
+@EnableConfigurationProperties(ApplicationClientsProperties.class)
+@Import({JwtSecurityConfiguration.class, ActuatorSecurityConfig.class, SwaggerSecurityConfig.class})
 public class SecurityConfig {
-
-    @Bean
-    public HttpFirewall defaultHttpFirewall() {
-        return new DefaultHttpFirewall();
-    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -48,69 +41,44 @@ public class SecurityConfig {
     }
 
     @Bean
-    public JwtUserAuthenticationFilter jwtUserAuthenticationFilter(ObjectMapper mapper, JwtBackendProperties jwtBackendProperties) {
-        return new JwtUserAuthenticationFilter(CryptoUtils.getPublicKey(jwtBackendProperties.getClient2BackPublicKey()),
-                new Http401AuthenticationEntryPoint(),
-                mapper,
-                new AntPathRequestMatcher(ChatRoutes.ROOT + "/**")
-        );
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                                   WebProperties webProperties,
+                                                   JwtUserAuthenticationFilter jwtUserAuthenticationFilter,
+                                                   JwtBackendAuthenticationFilter jwtBackendAuthenticationFilter) throws Exception {
+        // The websocket handshake stays open: a browser cannot send a token with it, so the STOMP CONNECT carries it.
+        // The API takes tokens only: a basic-auth client is no user, so it would see every chat.
+        http.authorizeHttpRequests(req -> req
+                        .requestMatchers(webProperties.getError().getPath()).permitAll()
+                        .requestMatchers(ChatRoutes.ROOT + "/**").authenticated()
+                        .anyRequest().permitAll())
+                .headers(AbstractHttpConfigurer::disable)
+                .sessionManagement(x -> x.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .logout(AbstractHttpConfigurer::disable)
+                .csrf(AbstractHttpConfigurer::disable)
+                .exceptionHandling(x -> x.authenticationEntryPoint(new Http401AuthenticationEntryPoint()))
+                .addFilterAt(jwtUserAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(jwtBackendAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .authenticationManager(new NoOpAuthenticationManager());
+        return http.build();
     }
 
+    /**
+     * Only chat members may listen to a chat, and clients may send only to the application, never straight to a topic.
+     */
     @Bean
-    public JwtBackendAuthenticationFilter jwtBackendAuthenticationFilter(JwtBackendProperties jwtBackendProperties, ObjectMapper mapper) {
-        return new JwtBackendAuthenticationFilter(new Http401AuthenticationEntryPoint(), Keys.hmacShaKeyFor(jwtBackendProperties.getBack2BackKey().getBytes()), mapper);
-    }
-
-    @Bean
-    public AuthorizationManager<Message<?>> messageAuthorizationManager() {
-        return MessageMatcherDelegatingAuthorizationManager
-                .builder()
-                .anyMessage().authenticated()
+    public AuthorizationManager<Message<?>> messageAuthorizationManager(SecurityExpressions securityExpressions) {
+        return MessageMatcherDelegatingAuthorizationManager.builder()
+                .simpTypeMatchers(SimpMessageType.DISCONNECT).permitAll()
+                .nullDestMatcher().authenticated()
+                .simpSubscribeDestMatchers(ChatWsRoutes.CHAT_TOPICS).access((authentication, context) -> {
+                    final Authentication user = authentication.get();
+                    final long chatId = Long.parseLong(context.getVariables().get(ChatWsRoutes.CHAT_ID_VARIABLE));
+                    return new AuthorizationDecision(user != null && user.isAuthenticated()
+                            && securityExpressions.checkUserHasAccessToChat(chatId, user.getPrincipal()));
+                })
+                .simpSubscribeDestMatchers(ChatWsRoutes.USER_QUEUES).authenticated()
+                .simpMessageDestMatchers(ChatWsRoutes.APPLICATION_DESTINATIONS).authenticated()
+                .anyMessage().denyAll()
                 .build();
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    static class MainSecurityConfig {
-        private final JwtUserAuthenticationFilter jwtUserAuthenticationFilter;
-        private final JwtBackendAuthenticationFilter jwtBackendAuthenticationFilter;
-        private final ApplicationClientsProperties applicationClientsProperties;
-        private final PasswordEncoder passwordEncoder;
-        private final boolean swaggerEnabled;
-
-        MainSecurityConfig(@Qualifier("jwtUserAuthenticationFilter") JwtUserAuthenticationFilter jwtUserAuthenticationFilter,
-                           JwtBackendAuthenticationFilter jwtBackendAuthenticationFilter,
-                           ApplicationClientsProperties applicationClientsProperties, PasswordEncoder passwordEncoder,
-                           @Value("${springdoc.api-docs.enabled:false}") boolean swaggerEnabled) {
-            this.jwtUserAuthenticationFilter = jwtUserAuthenticationFilter;
-            this.jwtBackendAuthenticationFilter = jwtBackendAuthenticationFilter;
-            this.applicationClientsProperties = applicationClientsProperties;
-            this.passwordEncoder = passwordEncoder;
-            this.swaggerEnabled = swaggerEnabled;
-        }
-
-        @Bean
-        public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-            var config = http.authorizeHttpRequests(req -> req.anyRequest().permitAll());
-            config
-                    .headers(AbstractHttpConfigurer::disable)
-                    .sessionManagement(x -> x.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                    .logout(AbstractHttpConfigurer::disable)
-                    .csrf(AbstractHttpConfigurer::disable)
-                    .addFilterAt(jwtUserAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                    .addFilterBefore(jwtBackendAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                    .authenticationManager(this.getAuthManager(http));
-            if (swaggerEnabled) {
-                http.httpBasic(Customizer.withDefaults());
-            }
-            return http.build();
-        }
-
-        private AuthenticationManager getAuthManager(HttpSecurity http) throws Exception {
-            if (swaggerEnabled) {
-                return SwaggerSecurityConfig.swaggerAuthenticationManager(http, applicationClientsProperties, passwordEncoder);
-            } else {
-                return new NoOpAuthenticationManager();
-            }
-        }
     }
 }

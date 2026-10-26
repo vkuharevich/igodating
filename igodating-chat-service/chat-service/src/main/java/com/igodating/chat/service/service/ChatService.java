@@ -15,7 +15,6 @@ import com.igodating.chat.api.response.CheckRestrictionsResponse;
 import com.igodating.chat.api.response.CheckRestrictionsResponseShared;
 import com.igodating.chat.api.response.MessageShared;
 import com.igodating.chat.db.api.ChatRepository;
-import com.igodating.chat.db.api.FileOperation;
 import com.igodating.chat.db.api.dto.ChatDto;
 import com.igodating.chat.db.api.dto.ChatInfoByUserDto;
 import com.igodating.chat.db.api.dto.ChatMemberCreateDto;
@@ -26,30 +25,32 @@ import com.igodating.chat.service.exception.UserNotAuthorizedException;
 import com.igodating.chat.service.mapper.MessageMapper;
 import com.igodating.chat.service.service.restrictions.ChatRestrictionsService;
 import com.igodating.commons.dto.Page;
-import com.igodating.commons.exception.ApiErrorCode;
-import com.igodating.user.connector.UserServiceConnector;
-import jakarta.annotation.PostConstruct;
+import com.igodating.commons.security.models.JwtUser;
+import com.igodating.commons.security.models.JwtUserWrapper;
+import com.igodating.user.api.connector.UserServiceConnector;
+import com.igodating.user.api.dto.UserDto;
+import jakarta.persistence.EntityNotFoundException;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
-import lombok.experimental.NonFinal;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.util.StringUtils;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
-import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
+import java.time.Duration;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 @Transactional(readOnly = true)
@@ -57,13 +58,13 @@ import java.util.stream.Collectors;
 @Log4j2
 public class ChatService {
 
+    private static final Duration USER_SERVICE_TIMEOUT = Duration.ofSeconds(5);
+
     SimpMessagingTemplate webSocketMessagingTemplate;
     ChatRepository chatPostgresRepository;
     UserServiceConnector userServiceConnector;
     MessageMapper messageMapper;
     ChatCache chatCache;
-    @NonFinal
-    Set<String> allowedFileExtensions;
     int messageLimit;
     ChatRestrictionsService chatRestrictionsService;
 
@@ -84,64 +85,61 @@ public class ChatService {
         this.chatRestrictionsService = chatRestrictionsService;
     }
 
-    @PostConstruct
-    public void init() {
-        this.allowedFileExtensions = this.chatPostgresRepository.getAllowedFilesExtensions(FileOperation.CHAT);
-    }
-
     @Transactional
     public Long createChat(ChatCreateRequest request) {
+        final Long creatorId = request.getCreatorId();
+        if (creatorId == null) {
+            throw new UserNotAuthorizedException("A chat is created on behalf of a user");
+        }
+        final Set<Long> opponentIds = request.getOpponentIdSet().stream()
+                .filter(id -> !id.equals(creatorId))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (opponentIds.isEmpty()) {
+            throw new ChatMemberCreateException("A chat needs at least one member besides its creator");
+        }
+        if (request.getType() == ChatType.PRIVATE && opponentIds.size() != 1) {
+            throw new ChatMemberCreateException("A private chat is between two users");
+        }
+        // Two users keep one private conversation instead of starting a new one each time.
+        if (request.getType() == ChatType.PRIVATE) {
+            final Optional<Long> existingChatId = this.chatPostgresRepository.findPrivateChat(creatorId, opponentIds.iterator().next());
+            if (existingChatId.isPresent()) {
+                return existingChatId.get();
+            }
+        }
+        final Map<Long, UserDto> users = this.getUsers(Stream.concat(Stream.of(creatorId), opponentIds.stream()).toList());
+
         final Long chatId = this.chatPostgresRepository.createChat(request);
-
-        final Set<ChatMemberCreateDto> memberCreateDtoList = this.chatPostgresRepository.getMandatoryMembers(request.getType())
-                .entrySet()
-                .stream()
-                .filter(profileId2Type -> !(profileId2Type.getKey().equals(request.getCreatorId()) && profileId2Type.getValue() == request.getCreatorProfileType()))
-                .map(profileId2Type -> {
-                    final InfoByProfileId mandatoryMember = this.userServiceConnector.getInfoByProfileId(profileId2Type.getKey()).orElseThrow();
-                    return ChatMemberCreateDto.builder()
-                            .userName(mandatoryMember.getUserContact().getFullName().toString())
-                            .profileType(mandatoryMember.getProfileType())
-                            .profileId(profileId2Type.getKey())
-                            .build();
-                })
-                .collect(Collectors.toSet());
-        this.userServiceConnector.getUser(request.getCreatorId());
-
-        final InfoByProfileId creatorInfo = this.userServiceConnector.getInfoByProfileId(request.getCreatorId()).orElseThrow();
-
-        request.getOpponents().forEach(opponent -> {
-            final Contact opponentInfo = opponent.getContactInfo();
-            memberCreateDtoList.add(ChatMemberCreateDto.builder()
-                    .userName(opponentInfo.getFullName().toString())
-                    .profileType(opponentInfo.getProfileType())
-                    .profileId(opponentInfo.getProfileId())
-                    .build());
-        });
-
-        final Long chatCreatorId = this.chatPostgresRepository.addChatMember(chatId, new ChatMemberCreateDto(request.getCreatorId(), creatorInfo.getProfileType(), creatorInfo.getUserContact().getFullName().toString()));
+        final Long chatCreatorId = this.chatPostgresRepository.addChatMember(chatId, this.toChatMember(users.get(creatorId)));
         if (chatCreatorId != null) {
             this.chatPostgresRepository.updateCreator(chatId, chatCreatorId);
         } else {
-            log.error("Member with id:{} not added to chat", request.getCreatorId());
+            log.error("Member with id:{} not added to chat", creatorId);
             throw new ChatMemberCreateException("Member not added");
         }
-        this.chatPostgresRepository.addChatMembers(chatId, memberCreateDtoList);
+        this.chatPostgresRepository.addChatMembers(chatId, opponentIds.stream()
+                .map(id -> this.toChatMember(users.get(id)))
+                .toList());
         return chatId;
     }
 
     @Transactional
-    @PreAuthorize("@securityExpressions.checkUserHasAccessToChat(#chatId, principal)")
+    @PreAuthorize("@securityExpressions.checkUserIsChatMember(#chatId, principal)")
     public MessageShared createMessage(long chatId, CreateMessageRequest request, JwtUserWrapper principal) {
+        final JwtUser user = this.extractJwtUser(principal);
+        request.setUserId(user.getId());
+        // Otherwise messages sent at once all pass the limit check before any of them is written.
+        this.chatPostgresRepository.lockChatMember(chatId, user.getId());
         final CheckRestrictionsResponse checkRestrictionsResponse = chatRestrictionsService.check(chatId, request);
         if (checkRestrictionsResponse.isAllCheckPassed()) {
             final MessageDto message = this.chatPostgresRepository.createMessage(chatId, request);
             final MessageShared messageShared = this.messageMapper.mapMessageToShared(message);
             messageShared.setGuid(request.getGuid());
-            this.webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.CREATE_MESSAGE_EVENT.replace("{chat_id}", String.valueOf(chatId)), messageShared);
+            AfterCommit.run(() -> this.webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.forChat(ChatWsRoutes.CREATE_MESSAGE_EVENT, chatId), messageShared));
             return messageShared;
         } else {
-            this.webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.CHECK_RESTRICTION_MESSAGE_EVENT.replace("{chat_id}", String.valueOf(chatId)),
+            this.webSocketMessagingTemplate.convertAndSendToUser(user.getUsername(),
+                    ChatWsRoutes.forChat(ChatWsRoutes.CHECK_RESTRICTION_MESSAGE_EVENT, chatId),
                     CheckRestrictionsResponseShared.builder()
                             .messages(checkRestrictionsResponse.getMessages())
                             .guid(request.getGuid())
@@ -170,18 +168,26 @@ public class ChatService {
 
     @Transactional
     @PreAuthorize("@securityExpressions.checkUserHasAccessToChat(#chatId, principal)")
-    //TODO not working. Need refactor - we should added member with concrete profile_type
-    public boolean addChatMember(long chatId, Collection<Long> profileIds) {
-        //final boolean success = this.chatPostgresRepository.addChatMembers(chatId, memberIds);
-        //final InfoByProfileId buyerInfo = this.userServiceConnector.getInfoByProfileId(request.getCreatorProfileId()).orElseThrow();
-        final boolean success = false;
+    public boolean addChatMember(long chatId, Collection<Long> userIds) {
+        final ChatType chatType = this.chatPostgresRepository.getChatType(chatId)
+                .orElseThrow(() -> new EntityNotFoundException("Chat " + chatId + " not found"));
+        if (chatType == ChatType.PRIVATE) {
+            throw new ChatMemberCreateException("A private chat is between two users, members can't be added to it");
+        }
+        final Set<Long> newUserIds = userIds.stream()
+                .filter(id -> !this.chatCache.getMembersByChat(chatId).contains(id))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (newUserIds.isEmpty()) {
+            return false;
+        }
+        final List<ChatMemberCreateDto> members = this.getUsers(newUserIds).values().stream()
+                .map(this::toChatMember)
+                .toList();
+        final boolean success = this.chatPostgresRepository.addChatMembers(chatId, members);
         if (success) {
-            final List<String> userNames = userServiceConnector.getUserContactData(new ArrayList<>(profileIds)).orElseThrow()
-                    .stream()
-                    .map(x -> x.getFullName().toString())
-                    .toList();
             chatCache.invalidate(chatId);
-            webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.ADD_MEMBER_TO_CHAT, userNames);
+            final List<String> userNames = members.stream().map(ChatMemberCreateDto::getUserName).toList();
+            AfterCommit.run(() -> webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.forChat(ChatWsRoutes.ADD_MEMBER_TO_CHAT, chatId), userNames));
         }
         return success;
     }
@@ -191,64 +197,63 @@ public class ChatService {
     }
 
     @Transactional
-    public boolean leaveChat(long chatId, JwtSecurityUser principal) {
-        final boolean success = this.chatPostgresRepository.leaveChat(chatId, principal.getId());
+    public boolean leaveChat(long chatId, JwtUserWrapper principal) {
+        final JwtUser user = this.extractJwtUser(principal);
+        final boolean success = this.chatPostgresRepository.leaveChat(chatId, user.getId());
         if (success) {
             chatCache.invalidate(chatId);
-            webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.LEAVE_CHAT, List.of(principal.getFullName().toString()));
+            final List<String> userNames = List.of(fullName(user.getFirstName(), user.getSecondName()));
+            AfterCommit.run(() -> webSocketMessagingTemplate.convertAndSend(ChatWsRoutes.forChat(ChatWsRoutes.LEAVE_CHAT, chatId), userNames));
         }
         return success;
     }
 
     public ChatSummaryResponse getChatSummaryByUser(GetChatSummaryRequest request) {
-        final Map<Long, ChatInfoByUserShared> chatId2ChatInfo = this.chatPostgresRepository.getChatSummaryByUser(request.getProfileId())
+        final Map<Long, ChatInfoByUserShared> chatId2ChatInfo = this.chatPostgresRepository.getChatSummaryByUser(request.getUserId())
                 .stream().collect(Collectors.toMap(ChatInfoByUserDto::getId, this.messageMapper::mapToMetaDataShared));
-        final Map<ChatType, Long> type2Count = this.chatPostgresRepository.getAllUnreadMessageCountGroupedByChatType(request.getProfileId());
+        final Map<ChatType, Long> type2Count = this.chatPostgresRepository.getAllUnreadMessageCountGroupedByChatType(request.getUserId());
         return new ChatSummaryResponse(chatId2ChatInfo, type2Count);
     }
 
     @PreAuthorize("@securityExpressions.checkUserHasAccessToChat(#chatId, principal)")
     @Transactional
-    public Integer readMessage(JwtUserWrapper principal, long chatId, long lastReadMessageId) {
-        final JwtSecurityUser jwtSecurityUser = this.extractJwtUser(principal);
-        return this.chatPostgresRepository.readMessages(chatId, jwtSecurityUser.getCurrentProfileReferenceId(), lastReadMessageId);
+    public boolean readMessages(JwtUserWrapper principal, long chatId, Collection<Long> messageIds) {
+        final JwtUser user = this.extractJwtUser(principal);
+        return this.chatPostgresRepository.readMessages(chatId, user.getId(), messageIds);
     }
 
-    @Transactional
-    public FileAttachment uploadAttachment(MultipartFile file) {
-        if (!this.allowFileExtension(file)) {
-            throw new FailedActionResultException(ActionResult.fail(ApiErrorCode.FORBIDDEN_FILE_EXTENSION));
+    /**
+     * Users as the user service knows them; a chat can't take in someone missing, blocked or deleted there.
+     */
+    private Map<Long, UserDto> getUsers(Collection<Long> userIds) {
+        return Flux.fromIterable(userIds)
+                .flatMap(userId -> this.userServiceConnector.getUser(userId)
+                        .map(response -> response.orElseThrow(failed -> new ChatMemberCreateException(
+                                "User " + userId + " is not available: " + failed.getErrorCode()))))
+                .doOnNext(user -> {
+                    if (user.isBlocked() || user.getDeletedAt() != null) {
+                        throw new ChatMemberCreateException("User " + user.getId() + " is not available");
+                    }
+                })
+                .collectMap(UserDto::getId)
+                .timeout(USER_SERVICE_TIMEOUT, Mono.error(() -> new ChatMemberCreateException("User service did not answer in time")))
+                .block();
+    }
+
+    private ChatMemberCreateDto toChatMember(UserDto user) {
+        return new ChatMemberCreateDto(user.getId(), fullName(user.getFirstName(), user.getSecondName()));
+    }
+
+    private static String fullName(String firstName, String secondName) {
+        return Stream.of(firstName, secondName)
+                .filter(StringUtils::hasText)
+                .collect(Collectors.joining(" "));
+    }
+
+    private JwtUser extractJwtUser(JwtUserWrapper userWrapper) {
+        if (userWrapper != null && userWrapper.getJwtUser() != null) {
+            return userWrapper.getJwtUser();
         }
-        return this.mediaServiceConnector.attachmentUpload(file).orElseThrow();
-    }
-
-    @Transactional
-    @PreAuthorize("@securityExpressions.checkUserHasAccessToChat(#chatId, principal)")
-    public boolean uploadChatAvatar(long chatId, MultipartFile image) {
-        final SimpleImage simpleImage = this.uploadImage(chatId, "CHAT_AVATAR", image);
-        return this.chatPostgresRepository.uploadChatAvatar(chatId, simpleImage);
-    }
-
-    public boolean allowFileExtension(MultipartFile file) {
-        try {
-            final String extension = FilenameUtils.getExtension(file.getOriginalFilename());
-            if (!allowedFileExtensions.contains(extension)) {
-                return false;
-            }
-            final Optional<ContentType> contentType = MimeTypesUtil.getContentType(file.getBytes());
-            return contentType.filter(x -> !Collections.disjoint(allowedFileExtensions, Arrays.asList(x.getFileExtensions()))).isPresent();
-
-        } catch (IOException e) {
-            log.error(e);
-            throw new FailedActionResultException(ActionResult.fail(ApiErrorCode.INTERNAL_SERVER_ERROR,
-                    "File " + file.getName() + "couldn't be saved to storage: " + this.exceptionToStringConverter.convert(e)
-            ));
-        }
-    }
-
-    private JwtSecurityUser extractJwtUser(JwtUserWrapper userWrapper) {
-        if (userWrapper != null) {
-            return (userWrapper instanceof JwtSecurityUser jwtSecurityUser) ? jwtSecurityUser : userWrapper.getJwtUser();
-        } else throw new UserNotAuthorizedException("User was not authorized");
+        throw new UserNotAuthorizedException("User was not authorized");
     }
 }

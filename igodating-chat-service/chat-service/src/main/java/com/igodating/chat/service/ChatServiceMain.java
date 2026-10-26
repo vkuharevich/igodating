@@ -6,8 +6,6 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.expression.spel.SpelCompilerMode;
 
 @SpringBootApplication
-//@EnableConfigurationProperties({ApplicationClientsProperties.class, JwtBackendProperties.class})
-//@EnableDiscoveryClient
 public class ChatServiceMain {
 
     static {

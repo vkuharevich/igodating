@@ -1,8 +1,5 @@
 package com.igodating.commons.connector;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igodating.commons.dto.ResponseWrapper;
 import com.igodating.commons.exception.FailedResponseException;
 import com.igodating.commons.utils.ParameterizedTypeImpl;
@@ -22,6 +19,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.core.publisher.Mono;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.Type;
@@ -40,10 +38,7 @@ public class BaseConnector {
     public <T> Mono<T> exchange(String relativeUrl, HttpMethod method, Class<T> responseClass, @NotNull RequestWrapper requestWrapper, Object... uriVariables) {
         final URI uri = this.createUri(relativeUrl, requestWrapper.getRequestParamsObject(), uriVariables);
         return
-                webClient.method(method)
-                        .uri(uri)
-                        .headers(headers -> headers.addAll(requestWrapper.getHttpHeaders()))
-                        .bodyValue(requestWrapper.getRequestBody() != null ? requestWrapper.getRequestBody() : "")
+                this.request(method, uri, requestWrapper.getHttpHeaders(), requestWrapper.getRequestBody())
                         .retrieve()
                         .bodyToMono(responseClass)
                         .onErrorMap(WebClientResponseException.class, FluxErrorMapper.mapWebClientExceptionToResponseException())
@@ -102,10 +97,7 @@ public class BaseConnector {
         final URI uri = this.createUri(uriPath, urlParamsObject, uriVariables);
         final ParameterizedTypeReference<ResponseWrapper<T>> responseType = this.makeParametrizedType(type);
         return
-                webClient.method(method)
-                        .uri(uri)
-                        .headers(headers -> headers.addAll(httpHeaders))
-                        .bodyValue(requestBody != null ? requestBody : "")
+                this.request(method, uri, httpHeaders, requestBody)
                         .retrieve()
                         .bodyToMono(responseType)
                         .onErrorMap(WebClientResponseException.class, FluxErrorMapper.mapWebClientExceptionToResponseException())
@@ -126,6 +118,13 @@ public class BaseConnector {
                             }
                             return x;
                         });
+    }
+
+    private WebClient.RequestHeadersSpec<?> request(HttpMethod method, URI uri, HttpHeaders httpHeaders, @Nullable Object requestBody) {
+        final WebClient.RequestBodySpec request = webClient.method(method)
+                .uri(uri)
+                .headers(headers -> headers.addAll(httpHeaders));
+        return requestBody != null ? request.bodyValue(requestBody) : request;
     }
 
     private <T> ParameterizedTypeReference<ResponseWrapper<T>> makeParametrizedType(Type type) {

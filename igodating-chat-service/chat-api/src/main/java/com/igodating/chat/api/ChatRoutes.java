@@ -2,9 +2,8 @@ package com.igodating.chat.api;
 
 public interface ChatRoutes {
 
-    String LB_URL = "http://chat-service";
+    String DEFAULT_URL = "http://chat-service:9003";
     String WS_REGISTRY = "/ws";
-    String LB_WS_URL = "ws://chat-service" + WS_REGISTRY;
     String ROOT = "/api";
     String ID = "/{id:\\d+}";
 
@@ -16,7 +15,5 @@ public interface ChatRoutes {
         String CHAT_MESSAGES = CHAT_BY_ID + "/messages";
         String CHAT_MEMBERS = CHAT_BY_ID + "/members";
         String CHAT_SUMMARY = CHATS + "/summary";
-        String CHAT_ATTACHMENTS = CHATS + "/attachments";
-        String CHAT_AVATAR = CHAT_BY_ID + "/avatar";
     }
 }

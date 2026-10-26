@@ -3,6 +3,7 @@ package com.igodating.commons.web_flux;
 import com.igodating.commons.dto.ResponseWrapper;
 import com.igodating.commons.exception.ApiErrorCode;
 import com.igodating.commons.exception.FailedResponseException;
+import com.igodating.commons.security.SecretHeaders;
 import lombok.experimental.UtilityClass;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.http.HttpHeaders;
@@ -25,7 +26,7 @@ public class FluxErrorMapper {
         return e -> {
             final URI uri = Optional.ofNullable(e.getRequest()).map(HttpRequest::getURI).orElse(null);
             final HttpStatusCode statusCode = e.getStatusCode();
-            final HttpMethod method = e.getRequest().getMethod();
+            final HttpMethod method = Optional.ofNullable(e.getRequest()).map(HttpRequest::getMethod).orElse(null);
             final HttpHeaders headers = Optional.ofNullable(e.getRequest()).map(HttpRequest::getHeaders).orElse(null);
             final String body = e.getResponseBodyAsString();
             final HttpStatusCode status;
@@ -43,7 +44,7 @@ public class FluxErrorMapper {
                     errorCode = ApiErrorCode.API_CONNECTION_ERROR;
                     status = e.getStatusCode();
                 }
-                default -> {
+                case null, default -> {
                     status = HttpStatus.OK;
                     errorCode = ApiErrorCode.INTERNAL_SERVER_ERROR;
                 }
@@ -52,7 +53,7 @@ public class FluxErrorMapper {
                     " Status code: '{}'." +
                     " Body: '{}'." +
                     " Headers: '{}'." +
-                    " Exception message: '{}'", method, uri, statusCode, body, headers, e.getMessage());
+                    " Exception message: '{}'", method, uri, statusCode, body, SecretHeaders.mask(headers), e.getMessage());
             return new FailedResponseException(ResponseWrapper.fail(errorCode).setStatus(status), status);
         };
     }

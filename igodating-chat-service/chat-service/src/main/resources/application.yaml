@@ -1,0 +1,41 @@
+server:
+  port: 9003
+  shutdown: graceful
+jwt:
+  keys:
+    back-2-back-key: "vxe?MmC=_0h93_87hh}uQ$`|JMk)xP-Y"
+    secret-key: 6kuecH2yngcoCrkAyKqQsxTxuNMpC4IUd6wyDWOik1Okk15ztoqPa+aQk5dI2l/19jSWCEQYq9sHPux6jdpnHw==
+spring:
+  application:
+    name: igodating-chat-service
+  datasource:
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 20
+    url: jdbc:postgresql://postgres:5432/igodating?currentSchema=chats
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    properties:
+      hibernate:
+        default_schema: chats
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  messages:
+    basename: i18n/messages
+  threads:
+    virtual:
+      enabled: true
+# Basic-auth clients; SYSTEM opens /actuator/**.
+app-clients:
+  clients:
+    - username: actuator
+      password: ${ACTUATOR_PASSWORD:actuator}
+      authorities: SYSTEM
+igodating:
+  services:
+    user-service-url: http://user-service:9002
+default:
+  message-limit: 50
+springdoc:
+  packages-to-scan: com.igodating.chat.service.controller

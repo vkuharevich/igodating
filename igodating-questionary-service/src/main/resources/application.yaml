@@ -1,6 +1,11 @@
 server:
   port: 9000
 
+jwt:
+  keys:
+    back-2-back-key: "vxe?MmC=_0h93_87hh}uQ$`|JMk)xP-Y"
+    secret-key: 6kuecH2yngcoCrkAyKqQsxTxuNMpC4IUd6wyDWOik1Okk15ztoqPa+aQk5dI2l/19jSWCEQYq9sHPux6jdpnHw==
+
 spring:
   liquibase:
     enabled: false
@@ -9,8 +14,8 @@ spring:
   datasource:
     hikari:
       minimum-idle: 1
-      maximum-pool-size: 50
-    url: jdbc:postgresql://localhost:5432/igodating?current_schema=questionary
+      maximum-pool-size: 20
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/igodating?currentSchema=questionary
     username: postgres
     password: postgres
     driver-class-name: org.postgresql.Driver

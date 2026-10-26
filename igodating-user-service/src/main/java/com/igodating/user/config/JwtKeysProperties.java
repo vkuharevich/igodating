@@ -1,7 +1,5 @@
 package com.igodating.user.config;
 
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
@@ -22,23 +20,10 @@ import java.time.temporal.ChronoUnit;
 @Validated
 public class JwtKeysProperties {
 
-    @Valid
-    private Keys keys = new Keys();
     @DurationUnit(ChronoUnit.MINUTES)
     @NotNull
     private Duration accessLifetime;
     @DurationUnit(ChronoUnit.MINUTES)
     @NotNull
     private Duration refreshLifetime;
-
-    @Getter
-    @Setter
-    @Accessors(chain = true)
-    public static class Keys {
-        @NotEmpty
-        private String privateKey;
-        @NotEmpty
-        private String publicKey;
-        private String secretKey;
-    }
 }

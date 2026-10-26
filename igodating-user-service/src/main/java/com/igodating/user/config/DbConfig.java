@@ -1,8 +1,9 @@
 package com.igodating.user.config;
 
+import com.igodating.commons.postgre_repostiry.SchemaInitializer;
 import liquibase.integration.spring.SpringLiquibase;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.orm.jpa.JpaProperties;
+import org.springframework.boot.jpa.autoconfigure.JpaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
@@ -61,6 +62,7 @@ public class DbConfig {
 
     @Bean
     public SpringLiquibase springLiquibase(DataSource dataSource) {
+        SchemaInitializer.createIfMissing(dataSource, schema);
         SpringLiquibase springLiquibase = new SpringLiquibase();
         springLiquibase.setChangeLog(CHANGELOG_PATH);
         springLiquibase.setDataSource(dataSource);

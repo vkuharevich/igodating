@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.5.xsd">
+
+    <changeSet id="2026-10-23_00_00_00" author="Vitali Kukharevich">
+        <sql>
+            ALTER TABLE users ALTER COLUMN middle_name DROP NOT NULL;
+        </sql>
+    </changeSet>
+
+    <!-- International numbers run up to 15 digits plus the leading "+". -->
+    <changeSet id="2026-10-23_00_00_01" author="Vitali Kukharevich">
+        <sql>
+            ALTER TABLE users ALTER COLUMN phone TYPE varchar(20);
+        </sql>
+    </changeSet>
+
+    <!-- The email is the login: two live accounts sharing it would lock each other out. -->
+    <changeSet id="2026-10-23_00_00_02" author="Vitali Kukharevich">
+        <sql>
+            CREATE UNIQUE INDEX users_email_unique_idx ON users (lower(email)) WHERE deleted_at IS NULL;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

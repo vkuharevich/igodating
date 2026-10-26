@@ -2,7 +2,7 @@
 <Configuration monitorInterval="60">
     <Properties>
         <Property name="module-name">${spring:spring.application.name}</Property>
-        <Property name="log-path">$${env:MARKETPLACE_LOG_PATH:-${sys:user.dir}/logs}/${module-name}</Property>
+        <Property name="log-path">$${env:IGODATING_LOG_PATH:-${sys:user.dir}/logs}/${module-name}</Property>
 
         <Property name="archive">${log-path}/archive</Property>
         <Property name="PID">????</Property>

@@ -77,6 +77,14 @@ public class Questionary {
     @Array(length = SEMANTIC_VECTOR_SIZE)
     private double[] semanticVector = new double[SEMANTIC_VECTOR_SIZE];
 
+    /**
+     * What the answers themselves give; factorVector is the same after whitening and is the one compared.
+     */
+    @Column(name = "raw_factor_vector")
+    @JdbcTypeCode(SqlTypes.VECTOR)
+    @Array(length = FACTOR_VECTOR_SIZE)
+    private double[] rawFactorVector = new double[FACTOR_VECTOR_SIZE];
+
     @Column(name = "factor_vector")
     @JdbcTypeCode(SqlTypes.VECTOR)
     @Array(length = FACTOR_VECTOR_SIZE)

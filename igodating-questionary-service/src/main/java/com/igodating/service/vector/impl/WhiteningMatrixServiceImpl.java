@@ -1,6 +1,7 @@
 package com.igodating.service.vector.impl;
 
 import com.igodating.repository.QuestionaryRepository;
+import com.igodating.service.vector.FactorVector;
 import com.igodating.service.vector.WhiteningMatrixService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -9,17 +10,20 @@ import org.ejml.dense.row.CommonOps_DDRM;
 import org.ejml.dense.row.factory.DecompositionFactory_DDRM;
 import org.ejml.interfaces.decomposition.EigenDecomposition_F64;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.Limit;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 @Log4j2
 public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
+
+    private static final int WHITENING_BATCH_SIZE = 1000;
 
     @Value("${whitening-matrix.selection-limit}")
     private int covarianceMatrixSelectionLimit;
@@ -33,18 +37,23 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
 
     private final QuestionaryRepository questionaryRepository;
 
+    private final JdbcTemplate jdbcTemplate;
+
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public void refreshWhiteningMatrix() {
         if (!thresholdReached) {
             // для cold-start
-            long actualCount = questionaryRepository.count();
+            long actualCount = questionaryRepository.countByVectorsInitializedTrue();
             if (actualCount < covarianceMatrixSelectionLimit) {
                 log.info("Обновление whitening не осуществимо по причине малого объема данных анкет");
                 return;
             }
         }
-        List<float[]> selection = questionaryRepository.getFactorVectorsAsMatrix(PageRequest.of(0, covarianceMatrixSelectionLimit, Sort.unsorted()));
+        // The latest questionaries, so that the matrix follows the audience as it changes.
+        List<double[]> selection = questionaryRepository.findLatestRawFactorVectors(Limit.of(covarianceMatrixSelectionLimit)).stream()
+                .map(FactorVector::values)
+                .toList();
         int rows = selection.size();
         int columns = selection.getFirst().length;
 
@@ -53,9 +62,26 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
         shrinkage(covariance, columns);
         EigenDecomposition_F64<DMatrixRMaj> eigen = eigenDecomposition(covariance, columns);
 
-        whiteningMatrix = createWhiteningMatrix(eigen, columns);
+        DMatrixRMaj newMatrix = createWhiteningMatrix(eigen, columns);
+        whitenAll(newMatrix);
+
+        whiteningMatrix = newMatrix;
         // Whitening is applied only once a matrix actually exists.
         thresholdReached = true;
+    }
+
+    /**
+     * Two questionaries can be compared only if the same matrix whitened both, so a new matrix is applied to everyone.
+     */
+    private void whitenAll(DMatrixRMaj matrix) {
+        List<FactorVector> batch = questionaryRepository.findRawFactorVectors(0L, Limit.of(WHITENING_BATCH_SIZE));
+        while (!batch.isEmpty()) {
+            jdbcTemplate.batchUpdate("update questionary set factor_vector = ?::vector where id = ?", batch, batch.size(), (ps, vector) -> {
+                ps.setString(1, Arrays.toString(whiten(matrix, vector.values())));
+                ps.setLong(2, vector.questionaryId());
+            });
+            batch = questionaryRepository.findRawFactorVectors(batch.getLast().questionaryId(), Limit.of(WHITENING_BATCH_SIZE));
+        }
     }
 
     @Override
@@ -64,6 +90,10 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
             log.debug("Whitening не применим по причине малого объема данных анкет");
             return vector;
         }
+        return whiten(whiteningMatrix, vector);
+    }
+
+    private double[] whiten(DMatrixRMaj matrix, double[] vector) {
         int K = vector.length;
 
         DMatrixRMaj v = new DMatrixRMaj(K, 1);
@@ -72,7 +102,7 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
         }
 
         DMatrixRMaj result = new DMatrixRMaj(K, 1);
-        CommonOps_DDRM.mult(whiteningMatrix, v, result);
+        CommonOps_DDRM.mult(matrix, v, result);
 
         double[] out = new double[K];
         for (int i = 0; i < K; i++) {
@@ -143,11 +173,11 @@ public class WhiteningMatrixServiceImpl implements WhiteningMatrixService {
         return covariance;
     }
 
-    private DMatrixRMaj toDMatrixWithCentering(List<float[]> selection, int rows, int columns) {
+    private DMatrixRMaj toDMatrixWithCentering(List<double[]> selection, int rows, int columns) {
         DMatrixRMaj matrix = new DMatrixRMaj(rows, columns);
 
         for (int i = 0; i < rows; i++) {
-            float[] v = selection.get(i);
+            double[] v = selection.get(i);
             for (int j = 0; j < columns; j++) {
                 matrix.set(i, j, v[j]);
             }

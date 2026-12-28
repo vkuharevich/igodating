@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.5.xsd">
+
+    <!-- Every vector stored so far is unwhitened, so it is its own source. -->
+    <changeSet id="2026_12_28_160000" author="Vitaly Kuharevich">
+        <sql>
+            ALTER TABLE questionary ADD COLUMN raw_factor_vector vector(16);
+            UPDATE questionary SET raw_factor_vector = factor_vector;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

@@ -4,6 +4,7 @@ import com.igodating.chat.api.ChatRoutes;
 import com.igodating.chat.service.config.interceptor.ChatTopicOutboundInterceptor;
 import com.igodating.chat.service.config.interceptor.CustomHandshakeHandler;
 import com.igodating.chat.service.config.interceptor.JwtUserAuthenticationInterceptor;
+import com.igodating.chat.service.config.interceptor.RefusalInterceptor;
 import com.igodating.chat.service.service.ChatWsRoutes;
 import com.igodating.commons.security.JwtSecurityProperties;
 import org.springframework.context.ApplicationContext;
@@ -56,7 +57,7 @@ public class WebSocketConfiguration implements WebSocketMessageBrokerConfigurer 
         AuthorizationEventPublisher publisher = new SpringAuthorizationEventPublisher(this.context);
         authz.setAuthorizationEventPublisher(publisher);
         final JwtUserAuthenticationInterceptor jwtUserAuthenticationInterceptor = context.getBean(JwtUserAuthenticationInterceptor.class);
-        registration.interceptors(jwtUserAuthenticationInterceptor, new SecurityContextChannelInterceptor(), authz);
+        registration.interceptors(context.getBean(RefusalInterceptor.class), jwtUserAuthenticationInterceptor, new SecurityContextChannelInterceptor(), authz);
     }
 
     @Override

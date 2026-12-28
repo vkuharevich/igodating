@@ -51,9 +51,10 @@ public class RecommendationServiceImpl implements RecommendationService {
             )
             """;
 
-    private static final String SQL_SEMANTIC_DISTANCE = "(1.0 - ((q.semantic_vector <=> (select semantic_vector from defining_questionary limit 1)) - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
+    // The distance to an empty vector is NaN: nothing in common to go by, so it counts as the farthest.
+    private static final String SQL_SEMANTIC_DISTANCE = "(1.0 - (coalesce(nullif(q.semantic_vector <=> (select semantic_vector from defining_questionary limit 1), 'NaN'), " + MAX_DIST + ") - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
 
-    private static final String SQL_FACTOR_DISTANCE = "(1.0 - ((q.factor_vector <=> (select factor_vector from defining_questionary limit 1)) - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
+    private static final String SQL_FACTOR_DISTANCE = "(1.0 - (coalesce(nullif(q.factor_vector <=> (select factor_vector from defining_questionary limit 1), 'NaN'), " + MAX_DIST + ") - " + MIN_DIST + ")/(" + MAX_DIST + " - " + MIN_DIST + "))";
 
     private static final String SQL_SELECT = "select q.id as questionary_id," +
             "q.name as name," +
@@ -82,7 +83,7 @@ public class RecommendationServiceImpl implements RecommendationService {
             a.question_id = %s and a.numeric_value <= %s
             """;
 
-    // Vectors still at zero would compare as NaN and come out on top.
+    // Until its vectors are calculated, a questionary has nothing to be matched by.
     private static final String WHERE_CLAUSE = """
             where q.user_id <> %s and q.status = 'PUBLISHED' and q.vectors_initialized
             """;
@@ -126,8 +127,17 @@ public class RecommendationServiceImpl implements RecommendationService {
             }
         }
 
+        // A type may have no free-form or no choice questions; the side it does have then decides the whole score.
+        double semanticPart = isFilled(questionary.getSemanticVector()) ? type.getSemanticLambdaPart() : 0;
+        double factorPart = isFilled(questionary.getFactorVector()) ? type.getFactorLambdaPart() : 0;
+        double total = semanticPart + factorPart;
+        if (total > 0) {
+            semanticPart /= total;
+            factorPart /= total;
+        }
+
         String sql = WITH_DEFINING_QUESTIONARY.formatted(request.questionaryId());
-        sql += SQL_SELECT.formatted(type.getSemanticLambdaPart(), type.getFactorLambdaPart());
+        sql += SQL_SELECT.formatted(semanticPart, factorPart);
         sql += WHERE_CLAUSE.formatted(questionary.getUserId());
         for (String predicate : predicates) {
             sql += ANSWER_MATCHES.formatted(predicate);
@@ -148,6 +158,10 @@ public class RecommendationServiceImpl implements RecommendationService {
         List<RecommendationView> content = hasNext ? resultList.subList(0, request.limit()) : resultList;
 
         return new SliceImpl<>(content, content.isEmpty() ? Pageable.unpaged() : Pageable.ofSize(content.size()), hasNext);
+    }
+
+    private boolean isFilled(double[] vector) {
+        return vector != null && Arrays.stream(vector).anyMatch(v -> v != 0);
     }
 
     private void validateOptionValues(Question question, String[] optionValues) {

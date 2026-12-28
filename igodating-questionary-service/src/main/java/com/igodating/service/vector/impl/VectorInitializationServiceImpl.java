@@ -13,6 +13,7 @@ import com.igodating.service.vector.FactorSimilarityService;
 import com.igodating.service.vector.SemanticSimilarityAnswerAnalyzeTask;
 import com.igodating.service.vector.SemanticSimilarityService;
 import com.igodating.service.vector.VectorInitializationService;
+import com.igodating.service.vector.WhiteningMatrixService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,8 @@ public class VectorInitializationServiceImpl implements VectorInitializationServ
     private final SemanticSimilarityService semanticSimilarityService;
 
     private final FactorSimilarityService factorSimilarityService;
+
+    private final WhiteningMatrixService whiteningMatrixService;
 
     @Override
     @Transactional
@@ -117,12 +120,14 @@ public class VectorInitializationServiceImpl implements VectorInitializationServ
             }
 
             if (tasks.isEmpty()) {
+                questionary.setRawFactorVector(new double[Constants.FACTOR_VECTOR_SIZE]);
                 questionary.setFactorVector(new double[Constants.FACTOR_VECTOR_SIZE]);
                 return;
             }
 
-            double[] factorVector = factorSimilarityService.analyze(tasks);
-            questionary.setFactorVector(factorVector);
+            double[] rawFactorVector = factorSimilarityService.analyze(tasks);
+            questionary.setRawFactorVector(rawFactorVector);
+            questionary.setFactorVector(whiteningMatrixService.applyWhitening(rawFactorVector));
         } catch (Exception e) {
             log.error("Ошибка при обновлении факторного вектора", e);
         }
